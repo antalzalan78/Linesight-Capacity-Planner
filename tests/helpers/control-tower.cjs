@@ -29,7 +29,7 @@ async function towerUI(initial,{failWrite=false,openDataHub,productionBridge}={}
   const context=vm.createContext({console,Date,Math,Map,Set,JSON,Blob,queueMicrotask,
     document:{createElement:()=>element(Symbol()),querySelector:element,getElementById:element},window,
     indexedDB:{open(){const req={result:db};queueMicrotask(()=>req.onsuccess?.());return req;}},
-    location:{hash:''},confirm:()=>true,setTimeout(){},
+    location:{hash:''},confirm:()=>true,setTimeout(){},switchTab(){},
     URL:{createObjectURL(blob){downloads.push(blob);return 'blob:synthetic';},revokeObjectURL(){}},
     Chart:class{constructor(canvas,config){this.canvas=canvas;this.config=config;plots.push(this);}destroy(){this.destroyed=true;}},
     Worker:class{postMessage({kind,file}){queueMicrotask(()=>{try{this.onmessage({data:{result:T[kind](file.matrix)}});}catch(error){this.onmessage({data:{error:error.message}});}});}terminate(){}}

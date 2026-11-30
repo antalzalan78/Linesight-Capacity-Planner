@@ -9,10 +9,12 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./src/calculations.js?v=cb6c69b40ffe"></script>
 <script src="./src/production.js?v=5bc41f75a050"></script>
-<script src="./src/control-tower.js?v=20261126-2"></script>
-<script src="./src/operations-overview.js?v=20261126-2"></script>
+<script src="./src/control-tower.js?v=20261130-1"></script>
+<script src="./src/production-reconciliation.js?v=20261130-1"></script>
+<script src="./src/operations-overview.js?v=20261130-1"></script>
 <script src="./src/production-import.js?v=20261126-2"></script>
-<link rel="stylesheet" href="./src/control-tower.css?v=20261126-2">
+<script src="./src/demand-import.js?v=20261127-1"></script>
+<link rel="stylesheet" href="./src/control-tower.css?v=20261130-1">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
 :root{
@@ -178,7 +180,7 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 #report-view .good{color:#047857;}
 #report-view img{max-width:100%;margin-top:6px;}
 </style>
-<link rel="stylesheet" href="./src/planner-theme.css?v=20261126-2">
+<link rel="stylesheet" href="./src/planner-theme.css?v=20261130-1">
 </head>
 <body>
 
@@ -543,20 +545,14 @@ button:disabled{opacity:.6;cursor:not-allowed;}
           </div>
         </div>
       </div>
-      <div class="hub-shortcut"><p>Upload product-group demand in Data Hub.</p><button class="add-btn" onclick="openDataHub('planning')">Open demand imports</button></div>
+      <div class="hub-shortcut"><p>Upload monthly SKU demand in Data Hub. Masterdata provides the product-group classification.</p><button class="add-btn" onclick="openDataHub('planning')">Open demand imports</button></div>
       <div class="card" id="demand-import-card">
-        <div class="section-label">Demand import (CSV)</div>
-        <p class="info-text">
-          Import monthly demand per product group instead of typing it. Two layouts are accepted:<br>
-          <strong>Wide</strong> — first column is the product group, further columns are months (<span style="font-family:var(--mono);">2026-07</span>, <span style="font-family:var(--mono);">2026/8</span> or <span style="font-family:var(--mono);">Jul 2026</span>).<br>
-          <strong>Long</strong> — <span style="font-family:var(--mono);">month;group;demand</span> rows.<br>
-          Separator ; , or tab (auto-detected). Values are whole units; imported month+group pairs overwrite the stored value.
-        </p>
-        <div style="display:flex;gap:8px;">
-          <button class="add-btn" style="margin-top:0;" onclick="document.getElementById('imp-file').click()">⬆ Choose CSV…</button>
-          <button class="add-btn" style="margin-top:0;" onclick="downloadTemplate()">⬇ Template</button>
-        </div>
-        <input type="file" id="imp-file" accept=".csv,.txt" style="display:none" onchange="importCSVFile(this.files[0]);this.value=''">
+        <div class="section-label">Demand data source — SKU report</div>
+        <p class="info-text">Upload the standard monthly Open Quantity report. Months are read from its YYYY-MM columns, including a change of year. A detailed sheet with Scheduled Ship Date Bucket and Open Quantity is also accepted. Only the selected worksheet is imported.</p>
+        <p class="info-text">Item Code joins the ERP Masterdata Item Code2 (numeric codes receive the _NLC suffix). Masterdata Type determines the planner product group. Countries are summed, not counted as duplicate SKUs. Quantities remain in source units.</p>
+        <label class="info-text">Choose demand report (Excel / CSV)<input type="file" id="imp-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import SKU demand report"></label>
+        <div id="demand-source-status" class="info-text" role="status"></div>
+        <div id="demand-import-message" class="ct-status" role="status"></div>
         <div id="imp-preview" style="margin-top:10px;"></div>
       </div>
     </div>
@@ -945,6 +941,7 @@ let scenarios  = [];   // [{name, ts, state}] — full plan snapshots for compar
 let skus       = [];   // [{code, pg, name}] — SKU master; pg null = unassigned
 let mps        = [];   // [{date:'YYYY-MM-DD', line, sku, qty}] — daily batch plan
 let productionLedger = {}, productionImportInfo = null;
+let demandImportInfo = null;
 let lineAlias  = {};   // ['CFC-L3'] = 'Line3' — remembered import line-name mappings
 let mpsBasis   = 'units'; // 'units' | 'min' — MPS daily-load capacity basis
 let mpsSetupDef= 0;       // default changeover minutes per batch (used in std-minutes basis)
@@ -2000,10 +1997,11 @@ function renderDataHub(){
   document.getElementById('datahub-planner-status').textContent='Current planner data: '+hu(mps.length)+' batches · '+hu(skus.length)+' SKUs · '+hu(demandValues)+' month / product-group demand values. Counts describe saved planner data, not an import history.';
   renderProductionIssues();
   window.LineSightTowerUI?.renderImports?.();
+  window.LineSightDemandUI?.refresh?.();
 }
 // Read-only adapter: existing calendar, MPS load and labour formulas remain the
 // source of truth. Dashboard filters are not included in plan/cloud snapshots.
-function operationsOverviewContext(focus='',warningDays=2){
+function operationsOverviewContext(focus='',warningDays=2,reconciliationDepartment){
   const savedEvents=calEvents,savedSeeded=calSeeded,savedCalendarMemo=_calendarMemo;
   calEvents={...calEvents};calSeeded=calSeeded.slice();_calendarMemo={..._calendarMemo};
   try{
@@ -2014,7 +2012,7 @@ function operationsOverviewContext(focus='',warningDays=2){
   const labor=weeksOf(year,month).map((w,wi)=>({label:'W'+(wi+1),required:wkHC(w,m,wi),available:ops>0?LineSightCalc.availableLaborHours({operators:ops,contractHours:W.contract,absenceRate:W.absence,workingDays:effDays(w,m,wi),standardDays:p.days}):null}));
   return {start,end,today,focus:period.focus,warningDays,basis:mpsBasis,ledger:productionLedger,completionInfo:productionImportInfo,
     batches:mps.map((r,index)=>({...r,index,load:mpsBatchLoad(r)})),calendars,labor,
-    erp:window.LineSightTowerUI?.getOverview?.({asOf:period.asOf})||{status:'loading'}};
+    erp:window.LineSightTowerUI?.getOverview?.({asOf:period.asOf,jobs:mps.filter(r=>r.date>=start&&r.date<=end).map(r=>r.job),reconciliationDepartment:reconciliationDepartment??productionImportInfo?.department??LineSightTower.CFC})||{status:'loading'}};
   }finally{calEvents=savedEvents;calSeeded=savedSeeded;_calendarMemo=savedCalendarMemo;}
 }
 function plannerNavigationNarrow(){return typeof window.matchMedia==='function'&&window.matchMedia('(max-width:1100px)').matches;}
@@ -2873,7 +2871,7 @@ function exportCSV(){
 function snapshotState(){
   return JSON.parse(JSON.stringify({
     lines:lineBase, lineOvr, pgDemand, weekOvr, blOpen, calEvents, calSeeded, workforce, wfOvr, skus, mps, lineAlias, demandMode, demModeOvr,
-    mpsBasis, mpsSetupDef, rcDeadline, productionLedger, productionImportInfo,
+    mpsBasis, mpsSetupDef, rcDeadline, productionLedger, productionImportInfo, demandImportInfo,
     sliders:{
       shifts:  document.getElementById('shifts').value,
       shiftlen:document.getElementById('shiftlen').value,
@@ -2893,6 +2891,7 @@ function applyState(s){
   skus=s.skus||[]; mps=s.mps||[]; lineAlias=s.lineAlias||{};
   productionLedger=s.productionLedger||LineSightProduction.migrate(mps);
   productionImportInfo=s.productionImportInfo||null;
+  demandImportInfo=s.demandImportInfo||null;
   reconcileProduction();
   demandMode=s.demandMode||'pg';
   demModeOvr=s.demModeOvr||{};
@@ -3875,103 +3874,29 @@ Job no: ${esc(r.job)}`:''}"><span class="pg-dot" style="background:${c};width:7p
 }
 
 // ════════════════════════════════
-// CSV IMPORT  (monthly product-group demand)
+// SKU DEMAND IMPORT — one reviewed monthly snapshot, using ERP Masterdata
 // ════════════════════════════════
-let impPending=null; // parsed [{m:monthKey, pgKey, value}]
-function normPG(s){
-  s=String(s||'').trim().toLowerCase();
-  const g=PGS.find(g=>g.key===s||g.label.toLowerCase()===s);
-  return g?g.key:null;
-}
-function parseMonthToken(s){
-  s=String(s||'').trim();
-  let mm=s.match(/^(\d{4})[-\/.](\d{1,2})$/);
-  if(mm){ const y=+mm[1], mo=+mm[2]; if(mo>=1&&mo<=12) return `${y}-${mo-1}`; }
-  mm=s.match(/^([A-Za-z]{3,})\.?\s+(\d{4})$/);
-  if(mm){ const i=MN.findIndex(n=>n.toLowerCase().startsWith(mm[1].toLowerCase())); if(i>=0) return `${+mm[2]}-${i}`; }
-  return null;
-}
-function parseUnits(s){ const d=String(s??'').replace(/[^\d]/g,''); return d?parseInt(d,10):NaN; }
-function importCSVFile(file){
-  if(!file) return;
-  const reader=new FileReader();
-  reader.onload=()=>parseImport(String(reader.result));
-  reader.onerror=()=>showImpPreview([], ['Could not read the file.']);
-  reader.readAsText(file);
-}
-function parseImport(text){
-  text=text.replace(/^\uFEFF/,'');
-  const lines=text.split(/\r?\n/).filter(l=>l.trim());
-  if(!lines.length){ showImpPreview([],['Empty file.']); return; }
-  const delim=[';','\t',','].map(d=>({d,c:lines[0].split(d).length})).sort((a,b)=>b.c-a.c)[0].d;
-  const rows=lines.map(l=>l.split(delim).map(c=>c.trim().replace(/^"(.*)"$/,'$1')));
-  const out=[], errs=[];
-  const monthCols=rows[0].slice(1).map(parseMonthToken);
-  if(monthCols.some(x=>x!==null)){
-    // wide: Product group; 2026-07; 2026-08; ...
-    rows.slice(1).forEach((r,ri)=>{
-      const key=normPG(r[0]);
-      if(!key){ errs.push(`Row ${ri+2}: unknown product group "${r[0]}"`); return; }
-      monthCols.forEach((mkey,ci)=>{
-        if(!mkey) return;
-        const v=parseUnits(r[ci+1]);
-        if(!isNaN(v)) out.push({m:mkey,pgKey:key,value:v});
-      });
-    });
-  } else {
-    // long: month; group; demand — header row optional
-    const dataRows=parseMonthToken(rows[0][0])?rows:rows.slice(1);
-    dataRows.forEach((r,ri)=>{
-      const rn=ri+(dataRows===rows?1:2);
-      if(r.length<3){ errs.push(`Row ${rn}: expected month;group;demand`); return; }
-      const mkey=parseMonthToken(r[0]), key=normPG(r[1]), v=parseUnits(r[2]);
-      if(!mkey){ errs.push(`Row ${rn}: unrecognised month "${r[0]}"`); return; }
-      if(!key){ errs.push(`Row ${rn}: unknown product group "${r[1]}"`); return; }
-      if(isNaN(v)){ errs.push(`Row ${rn}: not a number "${r[2]}"`); return; }
-      out.push({m:mkey,pgKey:key,value:v});
-    });
-  }
-  impPending=out.length?out:null;
-  showImpPreview(out,errs);
-}
-function showImpPreview(out,errs){
-  const el=document.getElementById('imp-preview');
-  if(!out.length){
-    el.innerHTML=`<div style="font-size:11px;color:var(--red);">Nothing to import.${esc(errs.length?' '+errs[0]:'')}</div>`;
-    return;
-  }
-  const months=[...new Set(out.map(o=>o.m))].sort();
-  const mLabel=k=>{const [y,mo]=k.split('-').map(Number); return `${MN[mo].slice(0,3)} ${y}`;};
-  el.innerHTML=`
-    <div style="font-size:11px;color:var(--text2);margin-bottom:4px;">
-      <strong style="color:var(--text);">${out.length}</strong> values ·
-      ${months.length} month(s): ${months.map(mLabel).join(', ')} ·
-      ${[...new Set(out.map(o=>o.pgKey))].length} group(s)
-      ${errs.length?` · <span style="color:var(--yellow);">${errs.length} row(s) skipped</span>`:''}
-    </div>
-    ${errs.slice(0,3).map(e=>`<div style="font-size:10px;color:var(--yellow);">${esc(e)}</div>`).join('')}
-    <div style="display:flex;gap:8px;">
-      <button class="add-btn" style="border-color:var(--green);color:var(--green);" onclick="applyImport()">✓ Apply import</button>
-      <button class="add-btn" onclick="impPending=null;document.getElementById('imp-preview').innerHTML=''">Cancel</button>
-    </div>
-  `;
-}
-function applyImport(){
-  if(!impPending) return;
-  const n=impPending.length;
-  impPending.forEach(o=>setPGD(o.m,o.pgKey,o.value));
-  impPending=null;
-  document.getElementById('imp-preview').innerHTML=`<div style="font-size:11px;color:var(--green);">✓ ${n} values imported.</div>`;
-  render();
-}
-function downloadTemplate(){
-  const months=[0,1,2].map(off=>new Date(curDate.getFullYear(),curDate.getMonth()+off,1));
-  const rows=[
-    ['Product group',...months.map(d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`)],
-    ...PGS.map(g=>[g.label,...months.map(d=>getPGD(mk(d),g.key)||0)]),
-  ];
-  downloadCSV(rows,'linesight_demand_template.csv');
-}
+window.LineSightDemandBridge={
+  groups:PGS.map(g=>({key:g.key,label:g.label})),
+  info:()=>demandImportInfo,
+  preview(result,options){
+    const before=fullState(),next=LineSightDemandImport.replacement(before,result,options);
+    const replaces=Object.entries(next.pgDemand).some(([k,v])=>Object.hasOwn(before.pgDemand,k)&&JSON.stringify(before.pgDemand[k])!==JSON.stringify(v));
+    return {result,options,before,next,replaces,baseline:JSON.stringify(before),disk:localStorage.getItem('ls_planner')};
+  },
+  commit(ticket,{approveExcluded=false,approveReplace=false}={}){
+    if(ticket.result.errors.length)throw Error(ticket.result.errors[0]);
+    if(ticket.result.issues.length&&!approveExcluded)throw Error('Approve excluded SKU quantities before applying.');
+    if(ticket.replaces&&!approveReplace)throw Error('Approve replacement of existing monthly demand.');
+    if(JSON.stringify(fullState())!==ticket.baseline||localStorage.getItem('ls_planner')!==ticket.disk)throw Error('The plan changed after preview. Review the demand import again.');
+    // Quota failures must not change the in-memory plan or create a false success.
+    localStorage.setItem('ls_planner',JSON.stringify({...ticket.next,curDate:curDate.toISOString()}));
+    pgDemand=ticket.next.pgDemand;demModeOvr=ticket.next.demModeOvr;demandImportInfo=ticket.next.demandImportInfo;
+    pushUndoState(ticket.before);lastPlanState=JSON.stringify(fullState());schedulePush();
+    try{render();}catch(error){console.error('Demand was saved; refresh the view.',error);}
+  },
+  exportIssues(issues){downloadCSV([['SKU','Description','Reason','Excluded quantity','Month','Quantity'],...issues.flatMap(r=>Object.entries(r.months).map(([month,qty])=>[r.sku,r.description,r.reason,r.qty,month,qty]))],'linesight-demand-exclusions.csv');}
+};
 
 // ════════════════════════════════
 // PRINTABLE MONTHLY REPORT
@@ -4552,7 +4477,7 @@ function save(){
   captureUndoHistory();
   try{
     localStorage.setItem('ls_planner', JSON.stringify({
-      lines:lineBase, lineOvr, pgDemand, weekOvr, demandMode, demModeOvr, blOpen, calEvents, calSeeded, workforce, wfOvr, skus, mps, lineAlias, mpsBasis, mpsSetupDef, rcDeadline, scenarios, productionLedger, productionImportInfo,
+      lines:lineBase, lineOvr, pgDemand, weekOvr, demandMode, demModeOvr, blOpen, calEvents, calSeeded, workforce, wfOvr, skus, mps, lineAlias, mpsBasis, mpsSetupDef, rcDeadline, scenarios, productionLedger, productionImportInfo, demandImportInfo,
       curDate: curDate.toISOString(),
       sliders: {
         shifts: document.getElementById('shifts').value,
@@ -4578,6 +4503,7 @@ function resetData(){
   lineOvr={}; syncLines();
   pgDemand={}; weekOvr={}; blOpen={}; calEvents={}; calSeeded=[]; workforce={ops:0,contract:40,absence:8}; wfOvr={}; skus=[]; mps=[]; lineAlias={}; mpsBasis='units'; mpsSetupDef=0; rcDeadline=null; scenarios=[]; demandMode='pg'; demModeOvr={};
   productionLedger={};productionImportInfo=null;
+  demandImportInfo=null;
   curDate=new Date(); curDate.setDate(1);
   ['shifts','shiftlen','oee','days'].forEach(id=>{
     const defaults={shifts:'2',shiftlen:'8',oee:'72',days:'5'};
@@ -4609,6 +4535,7 @@ function load(){
     if(d.mps)        mps=d.mps;
     productionLedger=d.productionLedger||LineSightProduction.migrate(mps);
     productionImportInfo=d.productionImportInfo||null;
+    demandImportInfo=d.demandImportInfo||null;
     reconcileProduction();
     if(d.lineAlias)  lineAlias=d.lineAlias;
     if(d.mpsBasis)   mpsBasis=d.mpsBasis;
@@ -4754,7 +4681,8 @@ initAuth().then(()=>{
   else if(syncCfg.enabled) setSyncStatus('○ local mode — sign in to sync');
 });
 </script>
-<script src="./src/operations-overview-ui.js?v=20261126-2"></script>
-<script src="./src/control-tower-ui.js?v=20261126-2"></script>
+<script src="./src/operations-overview-ui.js?v=20261130-1"></script>
+<script src="./src/control-tower-ui.js?v=20261130-1"></script>
+<script src="./src/demand-import-ui.js?v=20261127-1"></script>
 </body>
 </html>

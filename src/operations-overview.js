@@ -1,7 +1,7 @@
 (function(root,factory){
-  if(typeof module==='object'&&module.exports)module.exports=factory(require('./production.js'),require('./control-tower.js'));
-  else root.LineSightOverview=factory(root.LineSightProduction,root.LineSightTower);
-})(typeof self!=='undefined'?self:globalThis,function(P,T){
+  if(typeof module==='object'&&module.exports)module.exports=factory(require('./production.js'),require('./control-tower.js'),require('./production-reconciliation.js'));
+  else root.LineSightOverview=factory(root.LineSightProduction,root.LineSightTower,root.LineSightReconciliation);
+})(typeof self!=='undefined'?self:globalThis,function(P,T,R){
   'use strict';
   const valid=d=>typeof d==='string'&&P.validDate(d);
   const addDays=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -45,7 +45,7 @@
     const days=age(asOf,date);
     return {label,date:date||null,age:days,status:days===null?'missing':days>warningDays?'stale':'current',source:info.source||'',importedAt:info.at||null,dateBasis:info.dateBasis||'',target};
   }
-  function erp(data,{asOf,department=T.CFC}={}){
+  function erp(data,{asOf,department=T.CFC,jobs,reconciliationDepartment=department}={}){
     const snapshot=(data.stock||[]).filter(s=>valid(s.date)&&s.date<=asOf).slice().sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
     const setup=T.monitorSetup(data.watch||[],data.monitors),panels=T.monitorResults(snapshot?.rows||[],setup);
     const groups=panels.flatMap(p=>p.groups.map(g=>({...g,panel:p.name,panelId:p.id})));
@@ -55,22 +55,31 @@
       if(!productionDate||r.date>productionDate)productionDate=r.date;records++;if(!data.master?.items?.[r.sku])unmapped++;
     }
     return {status:'ready',stockDate:snapshot?.date||null,stockInfo:snapshot?{source:snapshot.source||'',at:snapshot.at||null,dateBasis:snapshot.dateBasis||''}:{},groups,
-      productionDate,records,unmapped,department,imports:data.imports||{},masterItems:Object.keys(data.master?.items||{}).length,masterIssues:data.master?.issues?.length||0};
+      productionDate,records,unmapped,department,imports:data.imports||{},masterItems:Object.keys(data.master?.items||{}).length,masterIssues:data.master?.issues?.length||0,
+      reconciliation:{...R.aggregate(data.transactions||[],{asOf,department:reconciliationDepartment,jobs,source:data.imports?.transactions,pending:!!data.productionBridge?.pending}),
+        departments:[...new Set([T.CFC,...(data.transactions||[]).map(r=>r.department).filter(Boolean)])].sort()}};
   }
   function build(input){
-    const period=scope(input),{start,end,asOf}=period,batches=input.batches||[],ledger=input.ledger||{};
+    const period=scope(input),{start,end,asOf}=period,batches=(input.batches||[]).map((r,index)=>({...r,index:r.index??index})),ledger=input.ledger||{};
     const plan=schedule(batches,input.calendars||[],start,end),facts=P.facts(batches,ledger),counts=P.matchCounts(batches);
     const inMonth=batches.filter(r=>r.date>=start&&r.date<=end),exceptions=[];
-    const add=(type,r,detail,remaining=null)=>exceptions.push({type,index:r.index,job:r.job||'',sku:r.sku||'',line:r.line||'',date:r.date,dueDate:r.dueDate||'',qty:r.qty,remaining,detail});
+    const reconciliation=R.build(batches,ledger,input.erp?.reconciliation||{status:input.erp?.status||'loading'},{start,end,asOf});
+    const byIndex=new Map(reconciliation.rows.flatMap(row=>row.indexes.map(index=>[index,row])));
+    const add=(type,r,detail,remaining=null,signal='')=>{const row=byIndex.get(r.index);exceptions.push({type,index:r.index,job:r.job||'',sku:r.sku||'',line:r.line||'',date:r.date,dueDate:r.dueDate||'',qty:r.qty,remaining,detail,signal,
+      production:row?.production||'No ERP confirmation',productionCode:row?.productionCode||'unconfirmed',planStatus:row?.issues.map(i=>i.label).join('; ')||'No plan-data issues',matching:row?.matching||'',erpQty:row?.erpQty??null,lastErpDate:row?.lastErpDate||null});};
     for(const r of inMonth){
-      const entries=P.entries(r,ledger),ambiguous=r.job&&counts.get(String(r.job).trim())>1,undated=entries.some(e=>!e.date&&e.qty!==0);
+      const row=byIndex.get(r.index),entries=P.entries(r,ledger),ambiguous=row?.matchCode==='duplicate-plan'||r.job&&counts.get(String(r.job).trim())>1,undated=entries.some(e=>!e.date&&e.qty!==0);
       const dated=sum(entries.filter(e=>valid(e.date)&&e.date<=asOf),'qty');
       const undatedDone=!entries.length&&/^(completed?|done|finished|closed|k[eé]sz|klaar|gereed)$/i.test(String(r.status||'').trim());
-      const remaining=ambiguous||undated||undatedDone?null:Math.max(0,r.qty-dated);
-      if(ambiguous)add('data',r,'Duplicate Job number: completion cannot be allocated.');
-      if(undated||undatedDone)add('data',r,'Completion date is missing: completion at the focus date is unknown.');
-      if(!valid(r.dueDate))add('data',r,'Due date is missing; on-time adherence cannot be assessed.',remaining);
-      if(valid(r.dueDate)&&r.dueDate<asOf&&remaining>0&&!undatedDone)add('overdue',r,'Past due; dated actuals do not confirm completion.',remaining);
+      const verified=row?.matchCode==='matched'&&row.erpQty!==null&&row.plannedQty!==null;
+      const erpAvailable=input.erp?.reconciliation?.status==='ready';
+      const remaining=verified?row.remaining:erpAvailable||ambiguous||undated||undatedDone?null:Math.max(0,r.qty-dated);
+      if(ambiguous)add('data',r,'Duplicate Job number: review whether plan rows are repeated imports or a deliberate split. ERP quantity is not allocated to several batches.',null,'Duplicate Job in plan');
+      if((undated||undatedDone)&&!verified)add('data',r,'The saved MPS completion has no date. This does not mean that ERP production did not happen.',null,'MPS completion date missing');
+      if(!valid(r.dueDate))add('data',r,'Planned due date is missing. ERP-confirmed production remains valid; on-time adherence is not assessable.',remaining,'Due date missing');
+      if(valid(r.dueDate)&&r.dueDate<asOf&&(!ambiguous&&(verified?remaining>0:erpAvailable||remaining>0&&!undatedDone)))add('overdue',r,verified?'Recorded net ERP quantity is below the planned quantity at the reporting cutoff.':'No complete ERP confirmation is matched at this cutoff. Check the ERP match, department and source coverage; missing records are not proof of no production.',remaining,verified?'Past due — ERP quantity below plan':'Past due — ERP confirmation missing');
+      if(['sku-mismatch','department','erp-conflict','missing-key'].includes(row?.matchCode))add('data',r,row.detail||row.matching,remaining,row.matching);
+      if(verified&&['missing','different','pending'].includes(row.syncCode))add('data',r,row.sync+'. Reconciliation is read-only; review the shared production import before changing MPS actuals.',row.remaining,'MPS / ERP actuals differ');
       if(r.unalloc&&remaining!==0&&!undatedDone)add('parked',r,'Not allocated to a production line / day.',remaining);
       if(plan.invalid.includes(r))add('schedule',r,'Line is unavailable or batch load cannot be calculated.',remaining);
     }
@@ -95,7 +104,7 @@
     }
     const groups=erpState.groups||[],risks=groups.filter(g=>g.complete&&((g.gap!==null&&g.gap<0)||g.available<=0));
     const week=compare(period.weekStart,period.weekEnd),day=compare(period.focus,period.focus);
-    return {period,plan,daily,day,week,exceptions,labor,sources,erp:erpState,groups,risks,
+    return {period,plan,daily,day,week,exceptions,labor,sources,erp:erpState,groups,risks,reconciliation,
       unknownStock:groups.filter(g=>!g.complete),unsetSafety:groups.filter(g=>g.safetyStock===null),
       totals:{overdue:new Set(exceptions.filter(e=>e.type==='overdue').map(e=>e.index)).size,
         parked:new Set(exceptions.filter(e=>e.type==='parked').map(e=>e.index)).size,

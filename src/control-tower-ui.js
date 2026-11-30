@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  const T=window.LineSightTower,VERSION='20261126-2';
+  const T=window.LineSightTower,VERSION='20261130-1';
   const el=id=>document.getElementById(id);
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=v=>v===null||v===undefined?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
@@ -10,7 +10,7 @@
   let data=empty(),view='materials',pending=null,db=null,loaded=false,busy=false,charts=[],selection='',prodPage=0;
   let importSurface='tower',hubMounted=false,monitorPending=null;
   let reportMessages=false;
-  let filters={category:'',search:'',from:'',to:'',department:T.CFC,line:'',group:'',family:'',generic:'',sku:''};
+  let filters={category:'',search:'',from:'',to:'',department:T.CFC,line:'',group:'',family:'',generic:'',sku:'',job:''};
   let stockDate='',stockScope='all',materialPage=0;
   const button=document.createElement('button');button.className='tab';button.dataset.panel='tower';button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V7l6 3V4l6 3v14M3 21h18V11l-6 3M7 15h1M7 18h1M11 12h1M11 16h1M18 18h1"/></svg><span>Control Tower</span>';button.onclick=()=>switchTab('tower');
   document.querySelector('.tabs').appendChild(button);
@@ -186,8 +186,10 @@
     <div class="ct-grid"><div class="card"><div class="section-label">Cumulative production</div><div class="ct-chart"><canvas id="ct-cumulative-chart" role="img" aria-label="Cumulative production"></canvas></div></div><div class="card"><div class="section-label">Production by masterdata category</div><div class="ct-chart"><canvas id="ct-group-chart" role="img" aria-label="Production quantities by category"></canvas></div></div></div>
     <div class="card"><div class="section-label">SKU detail</div><div class="ct-table-wrap"><table class="gt ct-table"><thead><tr><th>SKU</th><th>Description</th><th>Category</th><th>Family</th><th>Generic</th><th>Quantity</th></tr></thead><tbody>${result.items.map(r=>`<tr><td class="ct-item"><button class="add-btn" style="margin:0;" data-prod-sku="${escape(r.sku)}">${escape(r.sku)}</button></td><td class="ct-description">${escape(r.name)}</td><td>${escape(r.group)}</td><td>${escape(r.family)}</td><td>${escape(r.generic||'—')}</td><td class="ct-number">${fmt(r.qty)}</td></tr>`).join('')}</tbody></table></div></div>
     <details class="card ct-details"><summary>Completion record detail (${fmt(result.rows.length)} records)</summary><div class="ct-actions"><button id="ct-prev" class="add-btn" ${prodPage===0?'disabled':''}>Previous 100</button><button id="ct-next" class="add-btn" ${(prodPage+1)*100>=result.rows.length?'disabled':''}>Next 100</button><span class="ct-muted">Page ${prodPage+1} — CSV export includes all filtered records</span></div><div class="ct-table-wrap"><table class="gt ct-table"><thead><tr><th>Internal ID</th><th>Date</th><th>Work order</th><th>Item</th><th>Line</th><th>Department</th><th>Quantity</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escape(r.id)}</td><td>${escape(r.date)}</td><td>${escape(r.job)}</td><td>${escape(r.sku)}</td><td>${escape(r.line)}</td><td>${escape(r.department)}</td><td class="ct-number">${fmt(r.qty)}</td></tr>`).join('')}</tbody></table></div></details>`}`;
-    for(const key of ['from','to','department','line','group','family','generic','sku'])el('ct-'+key).onchange=e=>{filters[key]=key==='sku'&&e.target.value?T.sku(e.target.value):e.target.value;if(key==='department'){filters.line='';filters.group='';filters.family='';filters.generic='';}if(key==='group')filters.family='';prodPage=0;render();};
-    el('ct-reset-production').onclick=()=>{filters={...filters,from:'',to:'',department:T.CFC,line:'',group:'',family:'',generic:'',sku:''};setDefaultDates();prodPage=0;render();};
+    const filterHost=el('ct-body').querySelector?.('.ct-filters');
+    if(filterHost)filterHost.insertAdjacentHTML('beforeend',`<label>Job number<input id="ct-job" class="ni" placeholder="Exact Job no. (optional)" value="${escape(filters.job)}"></label>`);
+    for(const key of ['from','to','department','line','group','family','generic','sku','job'])el('ct-'+key).onchange=e=>{filters[key]=key==='sku'&&e.target.value?T.sku(e.target.value):key==='job'?T.job(e.target.value):e.target.value;if(key==='department'){filters.line='';filters.group='';filters.family='';filters.generic='';}if(key==='group')filters.family='';prodPage=0;render();};
+    el('ct-reset-production').onclick=()=>{filters={...filters,from:'',to:'',department:T.CFC,line:'',group:'',family:'',generic:'',sku:'',job:''};setDefaultDates();prodPage=0;render();};
     if(!data.transactions.length)return;
     panel.querySelectorAll('[data-prod-sku]').forEach(b=>b.onclick=()=>{filters.sku=b.dataset.prodSku;prodPage=0;render();});
     el('ct-prev').onclick=()=>{prodPage=Math.max(0,prodPage-1);render();};el('ct-next').onclick=()=>{prodPage++;render();};
@@ -310,10 +312,16 @@
   }
   function backup(){download('linesight-erp-backup-'+today()+'.json',JSON.stringify(data),'application/json');}
   window.LineSightTowerUI={render,exportView,renderImports:renderHubImports,
+    async getDemandReference({fresh=false}={}){
+      if(!loaded)return {status:'loading'};
+      if(!db)return {status:'unavailable'};
+      const current=fresh?await read()||empty():data;
+      return {status:'ready',master:T.canonicalMaster(current.master.items),source:current.imports.master||null};
+    },
     getOverview:options=>!loaded?{status:'loading'}:!db?{status:'unavailable'}:window.LineSightOverview.erp(data,options),
     openView:(next,options={})=>{if(!['materials','explorer','production'].includes(next))return;view=next;selection='';
       if(options.stockDate)stockDate=options.stockDate;
-      if(next==='production'&&options.from){filters={...filters,from:options.from,to:options.to||'',department:options.department??T.CFC,line:'',group:'',family:'',generic:'',sku:''};prodPage=0;}
+      if(next==='production'&&(Object.hasOwn(options,'from')||options.job||options.sku)){filters={...filters,from:options.from||'',to:options.to||'',department:options.department??T.CFC,line:'',group:'',family:'',generic:'',sku:options.sku?T.sku(options.sku):'',job:T.job(options.job)};prodPage=0;}
       switchTab('tower');}};
   database().then(async connection=>{db=connection;data=await read()||empty();stockScope=data.watch.length?'watch':'all';loaded=true;setDefaultDates();if(location.hash==='#datahub')switchTab('datahub');else if(el('panel-datahub')?.classList?.contains?.('active'))renderHubImports();else if(location.hash==='#tower')switchTab('tower');else render();window.LineSightOverviewUI?.refresh();}).catch(e=>{loaded=true;db=null;message('Local ERP storage is unavailable: '+e.message,true);el('ct-body').innerHTML='<div class="card ct-empty">Enable browser storage before importing ERP data.</div>';if(importSurface==='hub')renderHubImports();window.LineSightOverviewUI?.refresh();});
 })();

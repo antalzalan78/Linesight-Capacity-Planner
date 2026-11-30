@@ -139,6 +139,4 @@ test('MPS headers and rejected source values are escaped in the import preview',
   p.set('mpsRaw',[[payload,'Line','SKU','Qty'],['bad date','Line1',payload,10]]);
   p.run('mpsShowMapping();');
   assert.ok(!p.elements.get('mps-map').innerHTML.includes('<img'));
-  p.run("showImpPreview([{m:'2026-9',pgKey:'soda',val:10}],['<img src=x onerror=alert(1)>']);");
-  assert.ok(!p.elements.get('imp-preview').innerHTML.includes('<img'));
 });

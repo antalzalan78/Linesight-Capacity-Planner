@@ -214,7 +214,7 @@
   }
   function production(records,items={},filters={}){
     items=canonicalMaster(items);
-    const rows=records.filter(r=> (!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to)&&(!filters.department||r.department===filters.department)&&(!filters.line||r.line===filters.line)&&(!filters.group||labelKey(items[r.sku]?.group||'Unmapped')===labelKey(filters.group))&&(!filters.family||labelKey(items[r.sku]?.family||'Unmapped')===labelKey(filters.family))&&(!filters.generic||labelKey(items[r.sku]?.generic||'Unmapped')===labelKey(filters.generic))&&(!filters.sku||r.sku===filters.sku));
+    const rows=records.filter(r=> (!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to)&&(!filters.department||r.department===filters.department)&&(!filters.line||r.line===filters.line)&&(!filters.group||labelKey(items[r.sku]?.group||'Unmapped')===labelKey(filters.group))&&(!filters.family||labelKey(items[r.sku]?.family||'Unmapped')===labelKey(filters.family))&&(!filters.generic||labelKey(items[r.sku]?.generic||'Unmapped')===labelKey(filters.generic))&&(!filters.sku||r.sku===filters.sku)&&(!filters.job||job(r.job)===job(filters.job)));
     const days=new Map(),lines=new Map(),groups=new Map(),skus=new Map();let units=0,unmapped=0,unmappedUnits=0,zeroRows=0;
     for(const r of rows){const category=items[r.sku]?.group||'Unmapped';units+=r.qty;if(!items[r.sku]){unmapped++;unmappedUnits+=r.qty;}if(r.qty===0)zeroRows++;
       for(const [map,key] of [[days,r.date],[lines,r.line],[groups,category],[skus,r.sku]])map.set(key,(map.get(key)||0)+r.qty);
