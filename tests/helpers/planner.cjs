@@ -30,6 +30,7 @@ function planner(){
   vm.runInContext(fs.readFileSync(path.join(root,'src','control-tower.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'src','production-import.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'src','demand-import.js'),'utf8'),context);
+  vm.runInContext(fs.readFileSync(path.join(root,'src','work-orders.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'src','production-reconciliation.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'src','operations-overview.js'),'utf8'),context);
   context.window.LineSightTower=context.LineSightTower;

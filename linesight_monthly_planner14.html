@@ -14,6 +14,7 @@
 <script src="./src/operations-overview.js?v=20261130-1"></script>
 <script src="./src/production-import.js?v=20261126-2"></script>
 <script src="./src/demand-import.js?v=20261127-1"></script>
+<script src="./src/work-orders.js?v=20261202-1"></script>
 <link rel="stylesheet" href="./src/control-tower.css?v=20261130-1">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
@@ -359,6 +360,10 @@ button:disabled{opacity:.6;cursor:not-allowed;}
       <div id="mps-tray-list" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
     </div>
       </div>
+      <div class="card" id="mps-forecast-card" aria-label="Estimated completion forecast">
+        <div class="section-label">Estimated completion — remaining work</div>
+        <div id="mps-forecast-view"></div>
+      </div>
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
           <div class="section-label" style="margin-bottom:0;">Batches — <span id="mps-batch-month"></span></div>
@@ -391,8 +396,9 @@ button:disabled{opacity:.6;cursor:not-allowed;}
   <div class="hub-shortcut"><p>All external uploads are managed in Data Hub. The SKU master stays here for planning.</p><button class="add-btn" onclick="openDataHub('planning')">Open Data Hub</button></div>
   <div class="mps-import-panels">
     <div class="card" id="mps-import-card">
-      <div class="section-label">MPS import (Excel / CSV)</div>
-      <p class="info-text">Load your daily batch plan from Excel. Pick the file, check the auto-detected column mapping (date · line · SKU · quantity), then apply. Batches of the imported months replace the existing ones; other months stay untouched.</p>
+      <div class="section-label">MPS source — ERP work orders / legacy plan</div>
+      <p class="info-text">Choose the ERP Work Order Monitor export to refresh orders by Work Order number, including moves between months. Missing lines stay unallocated; omitted orders are retained for review. ERP Completion Date is informational only, never a Due date or actual completion. Legacy planning files still use column mapping and replace their imported months.</p>
+      <div id="work-order-message" class="ct-status" role="status"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="add-btn" style="margin-top:0;" onclick="document.getElementById('mps-file').click()">⬆ Choose Excel/CSV…</button>
         <button class="add-btn" id="mps-clear-month" style="margin-top:0;" onclick="clearMPS('month')" title="Delete this month's batches only">✕ Clear month</button>
@@ -3262,23 +3268,106 @@ function exportProductionBackup(){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='linesight_production_backup.json';a.click();URL.revokeObjectURL(a.href);
 }
 
-let mpsRaw=null, mpsPending=null;
+let mpsRaw=null, mpsPending=null,mpsReadSerial=0;
 function mpsFile(file){
   if(!file) return;
+  const token=++mpsReadSerial;
+  if(file.size>100*1024*1024){document.getElementById('work-order-message').textContent='The file exceeds the 100 MB import limit.';return;}
+  window.LineSightWorkOrderUI?.cancel(false);
   const reader=new FileReader();
   reader.onload=e=>{
+    if(token!==mpsReadSerial)return;
     try{
-      const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:true});
+      // CSV dates must stay textual: SheetJS otherwise guesses US month/day
+      // before the ERP's explicit DD-MM-YYYY parser can inspect them.
+      const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:true,raw:true});
       const ws=wb.Sheets[wb.SheetNames[0]];
       mpsRaw=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}).filter(r=>r.some(c=>String(c).trim()!==''));
       if(mpsRaw.length<2){ document.getElementById('mps-map').innerHTML='<div style="font-size:11px;color:var(--red);">The sheet looks empty.</div>'; return; }
+      if(mpsRaw.slice(0,25).some(r=>r.some(v=>String(v).trim().toLowerCase()==='work order'))){
+        document.getElementById('mps-map').innerHTML='';mpsCtx=null;
+        if(!window.LineSightWorkOrderUI)throw Error('Work order tools are not loaded. Refresh the page.');
+        window.LineSightWorkOrderUI.preview(mpsRaw,file.name);return;
+      }
       mpsShowMapping();
     }catch(err){
       document.getElementById('mps-map').innerHTML=`<div style="font-size:11px;color:var(--red);">Could not read the file — ${esc(err.message)}</div>`;
     }
   };
+  reader.onerror=()=>{if(token===mpsReadSerial)document.getElementById('work-order-message').textContent='The file could not be read. No work orders changed.';};
   reader.readAsArrayBuffer(file);
 }
+
+// Forecast controls are view state, not actuals, due dates or cloud settings.
+let mpsForecastFrom='',mpsForecastDays=180,mpsForecastScope='';
+function mpsForecastData(){
+  const W=LineSightWorkOrders,today=dk(new Date());
+  const latest=mps.map(r=>r.erpWorkOrder?.asOf||'').sort().pop()||today;
+  const from=mpsForecastFrom||W.addDays(latest>today?latest:today,1),days=mpsForecastDays;
+  const scope=mpsForecastScope||(mps.some(r=>r.erpWorkOrder)?'erp':'all');
+  const savedEvents=calEvents,savedSeeded=calSeeded,savedMemo=_calendarMemo,capacities={};
+  // Future holiday defaults must not mutate the saved calendar during a read.
+  calEvents=JSON.parse(JSON.stringify(calEvents));calSeeded=calSeeded.slice();_calendarMemo={};
+  try{
+    const months=new Set(Array.from({length:days},(_,i)=>mkOfDate(W.addDays(from,i))));
+    for(const m of months){
+      const [y,mo]=m.split('-').map(Number);
+      linesFor(m).forEach(l=>{
+        capacities[l.name]??={};const calendar=mpsCapacityCalendar(l,m);
+        Object.entries(calendar).forEach(([day,value])=>{capacities[l.name][`${y}-${String(mo+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`]=value;});
+      });
+    }
+  }finally{calEvents=savedEvents;calSeeded=savedSeeded;_calendarMemo=savedMemo;}
+  const counts=new Map();mps.forEach(r=>{const job=LineSightTower.job(r.job);if(job)counts.set(job,(counts.get(job)||0)+1);});
+  const items=mps.map((r,index)=>{
+    const erp=r.erpWorkOrder,actual=LineSightProduction.summarize(r,productionLedger);
+    const remaining=erp?erp.remaining:actual.known?actual.remaining:batchDone(r)?0:r.qty;
+    const running=erp?W.inProcess(erp.status):actual.known&&actual.produced>0;
+    let blocked=counts.get(LineSightTower.job(r.job))>1?'Duplicate Job; workload cannot be allocated.':null;
+    if(erp?.missingFromLatest)blocked='Not present in the latest ERP export; review before forecasting.';
+    if(erp&&!W.active(erp.status)&&!W.terminal(erp.status))blocked='Unrecognised ERP status: '+erp.status;
+    if(erp&&W.terminal(erp.status)&&remaining>0)blocked='Terminal ERP status with remaining quantity; review disposition.';
+    if(erp&&erp.asOf>=from)blocked='Forecast must start after the ERP snapshot date '+erp.asOf+'.';
+    const standard=mpsStdMin(r.sku,r.line,mkOfDate(r.date)),setup=running?0:mpsSetup(r);
+    const load=mpsBasis==='units'?remaining:mpsBasis==='runtime'&&r.runMin>0&&r.qty>0?r.runMin*remaining/r.qty:standard>0?remaining*standard+setup:null;
+    return {index,job:r.job,line:r.line,unalloc:r.unalloc,remaining,load,blocked,inProcess:running,
+      excluded:scope==='erp'&&!erp?'Not managed by the ERP work-order feed; retained outside the ERP forecast queue. Switch to All MPS to include it.':null,
+      release:running?from:r.date,planned:r.date,seq:r.seq,priority:erp?.priority>0?erp.priority:null};
+  });
+  const result=W.forecast(items,capacities,{from,days});
+  return {...result,basis:mpsBasis,scope,byIndex:new Map(result.rows.map(r=>[r.index,r]))};
+}
+window.LineSightWorkOrderBridge={
+  groups:PGS,
+  preview(report,options,master={}){
+    const result=LineSightWorkOrders.upsert(mps,report,options),nextSkus=JSON.parse(JSON.stringify(skus)),unclassified=[];
+    const counts=LineSightProduction.matchCounts(result.batches);
+    result.batches.forEach(r=>{const job=String(r.job||'').trim();r.productionIssue=job&&counts.get(job)>1?'Duplicate Job no. — actuals are not allocated to multiple batches':'';recomputeBatchCompletion(r);});
+    for(const row of report.rows){
+      let s=nextSkus.find(s=>s.code===row.sku);if(!s){s={code:row.sku,pg:null,name:row.name};nextSkus.push(s);}
+      const ref=master[row.sku],key=ref&&!ref.conflicts?.length?LineSightDemandImport.defaultGroup(ref.group):null;
+      if(key){s.pg=key;if(ref.name&&ref.name!=='Unclassified')s.name=ref.name;if(ref.stdMin>0)s.stdMin=ref.stdMin;}
+      else unclassified.push(row.sku);
+    }
+    return {result,nextSkus,unclassified:[...new Set(unclassified)],baseline:JSON.stringify({mps,skus,productionLedger}),disk:localStorage.getItem('ls_planner')};
+  },
+  commit(ticket,approved){
+    if(ticket.result.errors.length||!approved)throw Error('Review and approve the work order changes first.');
+    if(ticket.baseline!==JSON.stringify({mps,skus,productionLedger})||ticket.disk!==localStorage.getItem('ls_planner'))throw Error('The plan changed after preview. Review the export again.');
+    const before=fullState(),saved={...before,mps:ticket.result.batches,skus:ticket.nextSkus,curDate:curDate.toISOString()};
+    try{localStorage.setItem('ls_planner',JSON.stringify(saved));}catch(e){throw Error('Local save failed. No work orders were applied. '+e.message);}
+    mps=ticket.result.batches;skus=ticket.nextSkus;
+    pushUndoState(before);lastPlanState=JSON.stringify(fullState());schedulePush();
+    try{render();}catch(e){console.warn('Work orders were saved; reopen the view to refresh it.',e);}
+    return ticket.result.changes;
+  },
+  forecast:mpsForecastData,
+  setForecast(from,days,scope){if(!LineSightProduction.validDate(from)||!Number.isInteger(Number(days))||Number(days)<1||Number(days)>366||!['erp','all'].includes(scope))throw Error('Choose a valid forecast date, horizon and queue source.');mpsForecastFrom=from;mpsForecastDays=Number(days);mpsForecastScope=scope;renderMPS();},
+  month:()=>mk(curDate),
+  rows:()=>mps.map((r,index)=>({...r,index})),
+  open:index=>{mpsFltLine='';mpsFltPg='';mpsFltDate='';setTab('mps');document.getElementById(mps[index]?.unalloc?'mps-tray':'mps-batch-'+index)?.scrollIntoView({block:'center'});},
+  export(rows,filename='linesight_completion_forecast.csv'){downloadCSV(rows,filename);}
+};
 function mpsShowMapping(){
   const head=mpsRaw[0].map((h,i)=>String(h).trim()||('Column '+(i+1)));
   const guess=pats=>head.findIndex(h=>pats.some(p=>p.test(h)));
@@ -3609,13 +3698,15 @@ function batchTiming(r){
 }
 function setSeq(i,v){ if(v===''||+v<=0) delete mps[i].seq; else mps[i].seq=+v; render(); }
 function mpsExport(){
-  const m=mk(curDate);
+  const m=mk(curDate),forecast=mpsForecastData();
   const rows=mps.filter(r=>mkOfDate(r.date)===m).sort((a,b)=> a.date<b.date?-1:a.date>b.date?1: a.line<b.line?-1:a.line>b.line?1:((a.seq??1e9)-(b.seq??1e9))).map(r=>{
     const s=skuOf(r.sku);
     const produced=r.produced||0, remaining=Math.max(0,r.qty-produced);
-    return {Date:r.date,'Due date':r.dueDate||'', Line:r.line, Seq:r.seq??'', 'Job no':r.job||'', SKU:r.sku, Description:s&&s.name?s.name:'', 'Product group':s&&s.pg?pg(s.pg).label:'', Qty:r.qty, Produced:r.produced??'', Remaining:remaining, 'Completion %':r.qty>0?Math.round(produced/r.qty*100):'', 'Actual completion date':r.actualDate||'', 'Last production date':r.lastProductionDate||'', Timing:batchTiming(r), Status:r.productionIssue||r.status||(batchDone(r)?'Completed':''),'Manual correction':r.manualProduction?'Yes':'No','Correction date':r.manualProduction?.date||'', 'Std min/unit':s&&s.stdMin>0?s.stdMin:'', 'Setup min':r.setup>0?r.setup:'', 'Run min':r.runMin>0?r.runMin:''};
+    const estimate=forecast.byIndex.get(mps.indexOf(r)),erp=r.erpWorkOrder;
+    return {Date:r.date,'Due date':r.dueDate||'', Line:r.line, Seq:r.seq??'', 'Job no':r.job||'', SKU:r.sku, Description:s&&s.name?s.name:'', 'Product group':s&&s.pg?pg(s.pg).label:'', Qty:r.qty, Produced:r.produced??'', Remaining:remaining, 'Completion %':r.qty>0?Math.round(produced/r.qty*100):'', 'Actual completion date':r.actualDate||'', 'Last production date':r.lastProductionDate||'', 'Estimated completion':estimate?.date||'', 'Forecast status':estimate?.code||'', 'Forecast from':forecast.from,'Forecast end':forecast.end,'ERP snapshot date':erp?.asOf||'','ERP status':erp?.status||'','ERP reported completed':erp?.completed??'','ERP remaining':erp?.remaining??'','ERP Completion Date (untrusted)':erp?.completionDate||'',Timing:batchTiming(r), Status:r.productionIssue||r.status||(batchDone(r)?'Completed':''),'Manual correction':r.manualProduction?'Yes':'No','Correction date':r.manualProduction?.date||'', 'Std min/unit':s&&s.stdMin>0?s.stdMin:'', 'Setup min':r.setup>0?r.setup:'', 'Run min':r.runMin>0?r.runMin:''};
   });
   if(!rows.length){ alert('No batches in the selected month to export.'); return; }
+  rows.forEach(row=>{row['Forecast queue']=forecast.scope;});
   const ws=XLSX.utils.json_to_sheet(rows);
   ws['!cols']=Object.keys(rows[0]).map(k=>({wch:k==='Description'?36:Math.max(12,k.length+1)}));
   const wb=XLSX.utils.book_new();
@@ -3623,6 +3714,7 @@ function mpsExport(){
   XLSX.writeFile(wb,`linesight_mps_${curDate.getFullYear()}-${String(curDate.getMonth()+1).padStart(2,'0')}.xlsx`);
 }
 function renderMPS(){
+  const forecast=mpsForecastData();
   const year=curDate.getFullYear(), month=curDate.getMonth(), m=mk(curDate), p=getP();
   const label=`${MN[month]} ${year}`;
   document.getElementById('mps-month-label').textContent=label;
@@ -3817,10 +3909,11 @@ Job no: ${esc(r.job)}`:''}"><span class="pg-dot" style="background:${c};width:7p
   shown=shown.slice().sort((a,b)=> a.date<b.date?-1:a.date>b.date?1: a.line<b.line?-1:a.line>b.line?1: ((a.seq??1e9)-(b.seq??1e9)));
   const bt=document.getElementById('mps-batch-table'); bt.innerHTML='';
   const bh=bt.createTHead().insertRow();
-  ['Start date','Due date','Line','Seq','Job no.','SKU','Group','Planned','Produced','Remaining','Completion','Completed on','Timing / status',''].forEach((h,i)=>{const th=document.createElement('th'); th.textContent=h; th.className=(i===3||i>=7)?'c':''; th.style.whiteSpace='nowrap'; bh.appendChild(th);});
+  ['Start date','Due date','Line','Seq','Job no.','SKU','Group','Planned','Produced','Remaining','Completion','Completed on','Estimated completion','Timing / status',''].forEach((h,i)=>{const th=document.createElement('th'); th.textContent=h; th.className=(i===3||i>=7)?'c':''; th.style.whiteSpace='nowrap'; bh.appendChild(th);});
   const bb=bt.createTBody();
   shown.forEach(r=>{
     const gi=mps.indexOf(r);
+    const estimate=forecast.byIndex.get(gi);
     const s=skuOf(r.sku), grp=s&&s.pg?pg(s.pg):null;
     const done=batchDone(r);
     const produced=r.produced||0, remaining=Math.max(0,r.qty-produced);
@@ -3847,11 +3940,13 @@ Job no: ${esc(r.job)}`:''}"><span class="pg-dot" style="background:${c};width:7p
       <td class="c" style="font-family:var(--mono);font-size:10px;color:${remaining>0?'var(--yellow)':'var(--green)'};">${hu(remaining)}</td>
       <td class="c" style="font-family:var(--mono);font-size:10px;color:${adhP==null?'var(--text2)':adhP>=100?'var(--green)':adhP>=80?'var(--yellow)':'var(--red)'};">${adhP==null?'—':adhP+'%'}</td>
       <td class="c" style="font-family:var(--mono);font-size:10px;color:var(--text2);">${esc(r.actualDate||'—')}</td>
+      <td class="c" style="min-width:120px;" title="${esc(estimate?.detail||'')}">${esc(estimate?.date||'—')}<div style="font-size:9px;color:var(--text2);">${esc(estimate?.code||'unavailable')}</div></td>
       <td class="c" style="min-width:100px;">${statusCell}<div style="font-size:9px;color:var(--text2);margin-top:4px;">${esc(batchTiming(r))}</div></td>
       <td class="c"><button class="del-btn" onclick="delBatch(${gi})">✕</button></td>
     `;
   });
-  if(!shown.length) bb.insertRow().innerHTML=`<td colspan="14" style="font-size:11px;color:var(--text2);border:none;">${monthRows.length?'No batches match the filter.':'No batches this month — import an Excel or add rows below.'}</td>`;
+  if(!shown.length) bb.insertRow().innerHTML=`<td colspan="15" style="font-size:11px;color:var(--text2);border:none;">${monthRows.length?'No batches match the filter.':'No batches this month — import an Excel or add rows below.'}</td>`;
+  window.LineSightWorkOrderUI?.renderForecast(forecast);
 
   // ── Add-batch form + SKU master ──
   const mbLine=document.getElementById('mb-line');
@@ -4684,5 +4779,6 @@ initAuth().then(()=>{
 <script src="./src/operations-overview-ui.js?v=20261130-1"></script>
 <script src="./src/control-tower-ui.js?v=20261130-1"></script>
 <script src="./src/demand-import-ui.js?v=20261127-1"></script>
+<script src="./src/work-orders-ui.js?v=20261202-1"></script>
 </body>
 </html>
