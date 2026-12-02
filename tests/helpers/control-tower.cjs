@@ -13,7 +13,7 @@ async function towerUI(initial,{failWrite=false,openDataHub,productionBridge}={}
   function element(id){
     if(elements.has(id))return elements.get(id);
     const value={id,innerHTML:'',textContent:'',value:'',dataset:{},style:{},disabled:false,
-      parentElement:{innerHTML:''},setAttribute(){},appendChild(){},before(){},click(){},
+      parentElement:{innerHTML:''},children:[],setAttribute(){},appendChild(child){if(child.parentElement?.children)child.parentElement.children=child.parentElement.children.filter(c=>c!==child);this.children.push(child);child.parentElement=this;return child;},remove(){if(this.parentElement?.children)this.parentElement.children=this.parentElement.children.filter(c=>c!==this);},before(){},click(){},
       querySelectorAll:selector=>selector==='[data-view]'?tabs:selector==='[data-import]'?inputs:[]};
     elements.set(id,value);return value;
   }
@@ -36,7 +36,7 @@ async function towerUI(initial,{failWrite=false,openDataHub,productionBridge}={}
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'..','..','src','control-tower-ui.js'),'utf8'),context);
   const flush=()=>new Promise(resolve=>setImmediate(resolve));await flush();
-  return {element,tabs,inputs,downloads,plots,flush,api:window.LineSightTowerUI,saved:()=>saved,html:()=>element('ct-body').innerHTML,hubHtml:()=>element('datahub-erp-imports').innerHTML,productionHtml:()=>element('production-import-preview').innerHTML,
+  return {element,tabs,inputs,downloads,plots,flush,api:window.LineSightTowerUI,saved:()=>saved,html:()=>element('ct-body').innerHTML,hubHtml:()=>['datahub-master-controls','datahub-stock-controls','datahub-monitors-controls','datahub-backup-controls','datahub-quality','datahub-erp-imports'].map(id=>element(id).innerHTML).join(''),productionHtml:()=>element('production-import-preview').innerHTML,
     view:kind=>tabs.find(t=>t.dataset.view===kind).onclick(),
     change:(id,value)=>{element(id).value=value;element(id).onchange({target:{value}});}};
 }

@@ -1,5 +1,5 @@
 'use strict';
-importScripts('../vendor/xlsx.full.min.js','control-tower.js?v=20261130-1','demand-import.js?v=20261127-1');
+importScripts('../vendor/xlsx.full.min.js','control-tower.js?v=20261202-2','demand-import.js?v=20261127-1');
 self.onmessage=async function(event){
   try{
     const {file}=event.data;

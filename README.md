@@ -36,6 +36,12 @@ Cloud updates use an atomic conditional update against the last downloaded `upda
 
 If another device saves first, or local edits occur during a download, automatic sync pauses. Open Secure sync and choose **Keep my local plan** or **Load the cloud plan**. The replaced version is saved as a local recovery checkpoint first. Initial connections to an existing plan also ask for a choice if the locally saved plan differs. Refresh all open LineSight tabs after deploying this update so every device uses the conflict protection.
 
+## Data Hub layout
+
+Data Hub has one numbered upload panel and a separate source-guide panel. The seven sources are 01 Masterdata, 02 Work orders / MPS, 03 Production completion, 04 Stock on hand, 05 Demand, 06 Monitor setup and 07 ERP backup. Guide buttons open the matching numbered explanation and move keyboard focus to it; return buttons jump back to that upload. The panels sit side by side on desktop and stack on narrow screens. All file selectors use the same presentation.
+
+The original MPS, completion and demand forms are moved, never cloned. Masterdata and stock share one ERP preview node, placed beneath the selected source. ERP source refreshes rebuild only their own controls, preserving the mounted planning forms. Longer descriptions live in the source guide; plan deletion and export/download actions are under optional details. Current planner counts and ERP quality are expandable summaries, not invented import histories. Existing preview/Apply, correction, replacement and backup-restore confirmation rules are unchanged. No data migration or new storage/sync contract is needed.
+
 ## Production completion imports and KPI definitions
 
 Data Hub has one **Production completion / transactions** upload. A detailed NetSuite export with Internal ID, Transaction Date, Item, Quantity and Type is parsed once. Work Order Completion records update the Control Tower's retained transaction store and MPS Job/day completion totals after one preview/Apply. Job links rows to MPS batches; the `Work Order #` display prefix is normalized without changing identifier case. MPS defaults to CFC; the preview can select another department or all departments. Raw ERP data retains every department, independently of dashboard view filters. Quantity, not Built, supplies both destinations.

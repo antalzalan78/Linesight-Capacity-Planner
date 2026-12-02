@@ -9,13 +9,13 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./src/calculations.js?v=cb6c69b40ffe"></script>
 <script src="./src/production.js?v=5bc41f75a050"></script>
-<script src="./src/control-tower.js?v=20261130-1"></script>
+<script src="./src/control-tower.js?v=20261202-2"></script>
 <script src="./src/production-reconciliation.js?v=20261130-1"></script>
 <script src="./src/operations-overview.js?v=20261130-1"></script>
 <script src="./src/production-import.js?v=20261126-2"></script>
 <script src="./src/demand-import.js?v=20261127-1"></script>
 <script src="./src/work-orders.js?v=20261202-1"></script>
-<link rel="stylesheet" href="./src/control-tower.css?v=20261130-1">
+<link rel="stylesheet" href="./src/control-tower.css?v=20261202-2">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
 :root{
@@ -181,7 +181,7 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 #report-view .good{color:#047857;}
 #report-view img{max-width:100%;margin-top:6px;}
 </style>
-<link rel="stylesheet" href="./src/planner-theme.css?v=20261130-1">
+<link rel="stylesheet" href="./src/planner-theme.css?v=20261202-2">
 </head>
 <body>
 
@@ -233,10 +233,37 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 <!-- ══ WEEKLY ══ -->
 <div class="view-panel active" id="panel-overview"><div class="card info-text">Loading operations overview…</div></div>
 <div class="view-panel" id="panel-datahub">
-  <div class="hub-intro card"><div><h2>One place for every upload</h2><p>Choose the source below, review the preview and apply only the changes you want. No file is uploaded automatically when you open this menu.</p></div><div class="hub-jump"><button class="add-btn" onclick="openDataHub('planning')">Planning data</button><button class="add-btn" onclick="openDataHub('production')">Production report</button><button class="add-btn" onclick="openDataHub('erp')">ERP master &amp; stock</button><button class="add-btn" onclick="openDataHub('settings')">Backups &amp; setup</button></div></div>
-  <section id="datahub-planning" class="hub-section" aria-labelledby="hub-planning-title"><div class="hub-section-heading"><h2 id="hub-planning-title">Planning data</h2><span class="hub-storage">Planner · local + configured cloud sync</span></div><p class="info-text">These imports update the capacity plan and MPS. Your existing column mapping, preview and correction checks still apply.</p><div class="hub-current" id="datahub-planner-status" role="status"></div><div id="datahub-planning-imports" class="hub-import-grid"></div></section>
-  <section id="datahub-production" class="hub-section" aria-labelledby="hub-production-title"><div class="hub-section-heading"><h2 id="hub-production-title">Production completion / transactions</h2><span class="hub-storage">One import · MPS + Control Tower</span></div><div id="datahub-production-imports"></div></section>
-  <section id="datahub-erp" class="hub-section" aria-labelledby="hub-erp-title"><div class="hub-section-heading"><h2 id="hub-erp-title">ERP masterdata &amp; stock</h2><span class="hub-storage hub-local">Control Tower · browser storage only</span></div><p class="info-text">Masterdata and stock snapshots feed the Control Tower. They are not included in planner cloud sync. Use the shared production report section above for completion data.</p><div id="datahub-erp-message" class="ct-status" role="status"></div><div id="datahub-erp-imports"><div class="card info-text">Loading ERP import tools…</div></div></section>
+  <div class="hub-workspace">
+    <section class="card hub-upload-panel" aria-labelledby="hub-uploads-title">
+      <div class="hub-panel-heading"><div><h2 id="hub-uploads-title">Uploads</h2><p>Choose a file, review the preview or confirmation, then save.</p></div><span class="hub-flow" aria-label="Import workflow">Select <span aria-hidden="true">→</span> Review <span aria-hidden="true">→</span> Apply</span></div>
+      <div id="datahub-erp-message" class="ct-status" role="status"></div>
+      <ol class="hub-upload-list" aria-label="Data sources">
+        <li class="hub-upload-row" id="datahub-master"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">01</span><h3><span class="hub-sr-only">1. </span>Masterdata</h3><span class="hub-format">Excel / CSV</span><button class="hub-help-btn" onclick="openDataHubGuide('master')" aria-controls="hub-guide-master" aria-label="Guide for 1. Masterdata">Guide ↗</button></div><div id="datahub-master-controls" class="hub-row-controls"><p class="info-text">Loading import tools…</p></div><div id="datahub-master-review" class="hub-review-slot"></div></li>
+        <li class="hub-upload-row" id="datahub-workorders"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">02</span><h3><span class="hub-sr-only">2. </span>Work orders / MPS</h3><span class="hub-format">Excel / CSV</span><button class="hub-help-btn" onclick="openDataHubGuide('workorders')" aria-controls="hub-guide-workorders" aria-label="Guide for 2. Work orders / MPS">Guide ↗</button></div><div id="datahub-planning-imports" class="hub-row-controls"></div></li>
+        <li class="hub-upload-row" id="datahub-production"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">03</span><h3><span class="hub-sr-only">3. </span>Production completion</h3><span class="hub-format">Excel / CSV</span><button class="hub-help-btn" onclick="openDataHubGuide('production')" aria-controls="hub-guide-production" aria-label="Guide for 3. Production completion">Guide ↗</button></div><div id="datahub-production-imports" class="hub-row-controls"></div></li>
+        <li class="hub-upload-row" id="datahub-stock"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">04</span><h3><span class="hub-sr-only">4. </span>Stock on hand</h3><span class="hub-format">Excel / CSV</span><button class="hub-help-btn" onclick="openDataHubGuide('stock')" aria-controls="hub-guide-stock" aria-label="Guide for 4. Stock on hand">Guide ↗</button></div><div id="datahub-stock-controls" class="hub-row-controls"><p class="info-text">Loading import tools…</p></div><div id="datahub-stock-review" class="hub-review-slot"></div></li>
+        <li class="hub-upload-row" id="datahub-demand"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">05</span><h3><span class="hub-sr-only">5. </span>Demand</h3><span class="hub-format">Excel / CSV</span><button class="hub-help-btn" onclick="openDataHubGuide('demand')" aria-controls="hub-guide-demand" aria-label="Guide for 5. Demand">Guide ↗</button></div><div id="datahub-demand-imports" class="hub-row-controls"></div></li>
+        <li class="hub-upload-row" id="datahub-monitors"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">06</span><h3><span class="hub-sr-only">6. </span>Monitor setup</h3><span class="hub-format">JSON · optional</span><button class="hub-help-btn" onclick="openDataHubGuide('monitors')" aria-controls="hub-guide-monitors" aria-label="Guide for 6. Monitor setup">Guide ↗</button></div><div id="datahub-monitors-controls" class="hub-row-controls"><p class="info-text">Loading import tools…</p></div></li>
+        <li class="hub-upload-row" id="datahub-backup"><div class="hub-row-heading"><span class="hub-step" aria-hidden="true">07</span><h3><span class="hub-sr-only">7. </span>ERP backup</h3><span class="hub-format">JSON · optional</span><button class="hub-help-btn" onclick="openDataHubGuide('backup')" aria-controls="hub-guide-backup" aria-label="Guide for 7. ERP backup">Guide ↗</button></div><div id="datahub-backup-controls" class="hub-row-controls"><p class="info-text">Loading import tools…</p></div></li>
+      </ol>
+      <div id="datahub-erp-imports" class="hub-review-slot"></div>
+      <details class="hub-plan-summary"><summary>Current planner data</summary><div id="datahub-planner-status" role="status"></div></details>
+    </section>
+    <aside class="card hub-guide-panel" aria-labelledby="hub-guide-title">
+      <div class="hub-panel-heading"><div><h2 id="hub-guide-title">Source guide</h2><p>Match the number to its upload. Open a source for details.</p></div></div>
+      <div class="hub-guide-list">
+        <details class="hub-guide-entry" id="hub-guide-master"><summary><span class="hub-guide-number">01</span>Masterdata</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> classify SKUs for production, work orders and demand. Import this first when setting up the tool.</p><p><strong>File:</strong> Excel / CSV with <code>Item Code2</code> and <code>Type</code>. Numeric item codes receive the <code>_NLC</code> suffix.</p><p>Identical duplicates are consolidated. Conflicting classifications remain visible for review; they do not multiply production.</p><button class="hub-guide-back" onclick="openDataHub('master')">Go to upload 01</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-workorders"><summary><span class="hub-guide-number">02</span>Work orders / MPS</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> refresh the current MPS from the ERP Work Order Monitor export.</p><p><strong>File:</strong> CFC orders in whole <code>ea</code> units. Required: Work Order, Assembly, WO Status, UOM, Start, Complet., Remain., Planned Start Date and Manufacturing Dep. Dates use DD-MM-YYYY.</p><p>Orders update by Work Order number, including moves between months. Missing lines stay unallocated; omitted orders are retained for review. ERP Completion Date is informational only, never a Due date or actual completion.</p><p><strong>Legacy plan:</strong> other planning files still use column mapping and replace their imported months. Review carefully before applying.</p><button class="hub-guide-back" onclick="openDataHub('workorders')">Go to upload 02</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-production"><summary><span class="hub-guide-number">03</span>Production completion</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> one NetSuite production report updates Daily production and the selected department's MPS completion totals.</p><p><strong>File:</strong> Internal ID, Transaction Date, Item, Quantity and Type; Job links completions to batches. Work Order Completion rows use Quantity, not Built.</p><p>Repeated Internal IDs do not count twice. Changed facts, overlapping legacy totals and manual corrections require approval. Omitted IDs are retained.</p><p>Raw ERP records stay in this browser and are included in ERP backups. Only aggregated MPS completions enter planner Undo / Versions and configured cloud sync.</p><button class="hub-guide-back" onclick="openDataHub('production')">Go to upload 03</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-stock"><summary><span class="hub-guide-number">04</span>Stock on hand</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> refresh Strategic materials and Stock explorer.</p><p><strong>File:</strong> Excel / CSV with Item, Location, On Hand and Available. Confirm the stock reporting date before choosing the file.</p><p>A full snapshot is stored for that date. Reimporting the same date replaces that snapshot only, after approval.</p><p>Available stock uses NLC 3PL, NLC Production WIP CFC and NLC to 3PL In Transit. NLC 3PL HOLD stays separate and is excluded from available stock.</p><button class="hub-guide-back" onclick="openDataHub('stock')">Go to upload 04</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-demand"><summary><span class="hub-guide-number">05</span>Demand</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> update monthly demand by product group, using Masterdata to classify SKUs.</p><p><strong>File:</strong> Item Code and changing YYYY-MM month columns, or Scheduled Ship Date Bucket and Open Quantity. Choose one worksheet; duplicate pivot copies are not added together.</p><p>Item Code joins Masterdata Item Code2. Countries are summed. Missing or conflicting categories are listed for review and require approval before exclusion.</p><p>Imported months are replaced in full, including zero values. Other months, MPS batches and backlog inputs are unchanged.</p><button class="hub-guide-back" onclick="openDataHub('demand')">Go to upload 05</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-monitors"><summary><span class="hub-guide-number">06</span>Monitor setup</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> import private item lists and families for the strategic material monitors.</p><p><strong>File:</strong> a LineSight monitor-setup JSON. Preview the groups, then Apply monitor setup.</p><p>Existing non-blank safety-stock targets for matching groups are kept. Stock snapshots, masterdata and production records are not replaced.</p><button class="hub-guide-back" onclick="openDataHub('monitors')">Go to upload 06</button></div></details>
+        <details class="hub-guide-entry" id="hub-guide-backup"><summary><span class="hub-guide-number">07</span>ERP backup</summary><div class="hub-guide-body"><p><strong>Purpose:</strong> restore a previously downloaded ERP dashboard backup.</p><p><strong>File:</strong> a LineSight ERP backup JSON with masterdata, stock snapshots, transactions and monitor settings.</p><p><strong>Restoring replaces local ERP data and requires confirmation.</strong> Download the current backup first. The capacity plan and MPS are not replaced. A retained production journal may require a separate MPS review.</p><button class="hub-guide-back" onclick="openDataHub('backup')">Go to upload 07</button></div></details>
+      </div>
+      <div class="hub-storage-note"><strong>Where data is saved</strong><p>Raw ERP data and monitor settings are kept in this browser and are not included in planner cloud sync. Planning imports and aggregated MPS completions use the plan's configured sync. Keep an ERP backup before clearing browser data.</p></div>
+      <details class="hub-plan-summary"><summary>ERP data quality &amp; coverage</summary><div id="datahub-quality"><p class="info-text">Loading ERP data…</p></div></details>
+    </aside>
+  </div>
 </div>
 <div class="view-panel" id="panel-weekly">
   <div class="layout weekly-layout">
@@ -396,31 +423,27 @@ button:disabled{opacity:.6;cursor:not-allowed;}
   <div class="hub-shortcut"><p>All external uploads are managed in Data Hub. The SKU master stays here for planning.</p><button class="add-btn" onclick="openDataHub('planning')">Open Data Hub</button></div>
   <div class="mps-import-panels">
     <div class="card" id="mps-import-card">
-      <div class="section-label">MPS source — ERP work orders / legacy plan</div>
-      <p class="info-text">Choose the ERP Work Order Monitor export to refresh orders by Work Order number, including moves between months. Missing lines stay unallocated; omitted orders are retained for review. ERP Completion Date is informational only, never a Due date or actual completion. Legacy planning files still use column mapping and replace their imported months.</p>
+      <label class="hub-file-label">Select file<input type="file" id="mps-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import MPS work orders or legacy plan" onchange="mpsFile(this.files[0]);this.value=''"></label>
       <div id="work-order-message" class="ct-status" role="status"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="add-btn" style="margin-top:0;" onclick="document.getElementById('mps-file').click()">⬆ Choose Excel/CSV…</button>
+      <details class="hub-source-tools"><summary>Plan actions</summary><div class="ct-actions">
         <button class="add-btn" id="mps-clear-month" style="margin-top:0;" onclick="clearMPS('month')" title="Delete this month's batches only">✕ Clear month</button>
         <button class="add-btn" id="mps-clear-all" style="margin-top:0;border-color:var(--red);color:var(--red);" onclick="clearMPS('all')" title="Delete the entire batch plan (all months); SKU master is kept">✕ Clear all</button>
-      </div>
-      <input type="file" id="mps-file" accept=".xlsx,.xlsm,.xls,.csv" style="display:none" onchange="mpsFile(this.files[0]);this.value=''">
+      </div></details>
       <div id="mps-map" style="margin-top:10px;"></div>
       <div id="mps-preview" style="margin-top:10px;"></div>
     </div>
     <div class="card" id="completion-import-card">
-      <div class="section-label">NetSuite production report</div>
-      <p class="info-text">Upload the detailed transaction export once. Work Order Completion records update Daily production and the selected department's MPS completion totals. Required columns: <strong>Internal ID, Transaction Date, Item, Quantity, Type</strong>; Job links completions to batches. Job/day-only legacy files are not a detailed transaction export.</p>
-      <label class="hub-production-file">Production completion report<input type="file" id="production-report-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import production completion report" disabled></label>
+      <label class="hub-file-label">Select file<input type="file" id="production-report-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import production completion report" disabled></label>
       <div id="production-import-message" class="ct-status" role="status">Loading shared production importer…</div>
       <div id="production-bridge-status" role="status"></div>
       <div id="production-import-preview"></div>
-      <p class="info-text">Raw ERP records stay in this browser and are included in ERP backups. Only aggregated MPS completions enter planner Undo / Versions and configured cloud sync. Legacy completion history is retained; overlapping totals, corrections and changed manual values require approval.</p>
+      <details class="hub-source-tools"><summary>Actuals &amp; exports</summary>
       <div id="completion-unmatched" style="margin-top:10px;"></div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
         <button class="add-btn" style="margin-top:0;" onclick="exportProductionLog()">Export production log CSV</button>
         <button class="add-btn" style="margin-top:0;" onclick="exportProductionBackup()">Download production backup</button>
       </div>
+      </details>
     </div>
     <div class="card">
       <div class="section-label">SKU master</div>
@@ -551,12 +574,9 @@ button:disabled{opacity:.6;cursor:not-allowed;}
           </div>
         </div>
       </div>
-      <div class="hub-shortcut"><p>Upload monthly SKU demand in Data Hub. Masterdata provides the product-group classification.</p><button class="add-btn" onclick="openDataHub('planning')">Open demand imports</button></div>
+      <div class="hub-shortcut"><p>Upload monthly SKU demand in Data Hub. Masterdata provides the product-group classification.</p><button class="add-btn" onclick="openDataHub('demand')">Open demand imports</button></div>
       <div class="card" id="demand-import-card">
-        <div class="section-label">Demand data source — SKU report</div>
-        <p class="info-text">Upload the standard monthly Open Quantity report. Months are read from its YYYY-MM columns, including a change of year. A detailed sheet with Scheduled Ship Date Bucket and Open Quantity is also accepted. Only the selected worksheet is imported.</p>
-        <p class="info-text">Item Code joins the ERP Masterdata Item Code2 (numeric codes receive the _NLC suffix). Masterdata Type determines the planner product group. Countries are summed, not counted as duplicate SKUs. Quantities remain in source units.</p>
-        <label class="info-text">Choose demand report (Excel / CSV)<input type="file" id="imp-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import SKU demand report"></label>
+        <label class="hub-file-label">Select file<input type="file" id="imp-file" accept=".xlsx,.xlsm,.xls,.csv" aria-label="Import SKU demand report"></label>
         <div id="demand-source-status" class="info-text" role="status"></div>
         <div id="demand-import-message" class="ct-status" role="status"></div>
         <div id="imp-preview" style="margin-top:10px;"></div>
@@ -1990,13 +2010,22 @@ const plannerViews={
   datahub:['Data Hub','Data imports & sources','Manage all planning and ERP uploads from one workspace.','Data management']
 };
 function mountPlannerImports(){
-  const host=document.getElementById('datahub-planning-imports');
-  ['mps-import-card','demand-import-card'].forEach(id=>host.appendChild(document.getElementById(id)));
+  document.getElementById('datahub-planning-imports').appendChild(document.getElementById('mps-import-card'));
+  document.getElementById('datahub-demand-imports').appendChild(document.getElementById('demand-import-card'));
   document.getElementById('datahub-production-imports').appendChild(document.getElementById('completion-import-card'));
 }
 function openDataHub(section=''){
   switchTab('datahub');
-  if(section)document.getElementById('datahub-'+section)?.scrollIntoView?.({block:'start',behavior:'instant'});
+  const source=({planning:'workorders',erp:'master',settings:'monitors'})[section]||section;
+  if(source)document.getElementById('datahub-'+source)?.scrollIntoView?.({block:'start',behavior:'instant'});
+}
+function openDataHubGuide(source){
+  const sources=['master','workorders','production','stock','demand','monitors','backup'];
+  if(!sources.includes(source))return;
+  sources.forEach(id=>{document.getElementById('hub-guide-'+id).open=id===source;});
+  const guide=document.getElementById('hub-guide-'+source);
+  guide.scrollIntoView?.({block:'nearest',behavior:'instant'});
+  guide.querySelector?.('summary')?.focus?.();
 }
 function renderDataHub(){
   const demandValues=Object.values(pgDemand).reduce((sum,month)=>sum+Object.keys(month).length,0);
@@ -4777,7 +4806,7 @@ initAuth().then(()=>{
 });
 </script>
 <script src="./src/operations-overview-ui.js?v=20261130-1"></script>
-<script src="./src/control-tower-ui.js?v=20261130-1"></script>
+<script src="./src/control-tower-ui.js?v=20261202-2"></script>
 <script src="./src/demand-import-ui.js?v=20261127-1"></script>
 <script src="./src/work-orders-ui.js?v=20261202-1"></script>
 </body>

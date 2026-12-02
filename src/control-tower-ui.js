@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  const T=window.LineSightTower,VERSION='20261130-1';
+  const T=window.LineSightTower,VERSION='20261202-2';
   const el=id=>document.getElementById(id);
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=v=>v===null||v===undefined?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
@@ -34,7 +34,7 @@
     importSurface='hub';
     if(!loaded){host.innerHTML='<div class="card ct-muted">Loading local ERP data…</div>';return;}
     bindProductionUpload();
-    if(!db){host.innerHTML='<div class="card ct-error">Browser storage is unavailable. ERP imports cannot be saved.</div>';return;}
+    if(!db){host.innerHTML='<div class="ct-error">Browser storage is unavailable. ERP imports cannot be saved.</div>';['master','stock','monitors','backup'].forEach(kind=>{const slot=el('datahub-'+kind+'-controls');if(slot)slot.innerHTML='<p class="ct-error">Browser storage is unavailable. This source cannot be saved.</p>';});return;}
     if(!hubMounted){imports();hubMounted=true;}
     bindProductionUpload();
   }
@@ -45,13 +45,13 @@
     input.onchange=()=>{const file=input.files[0];input.value='';if(file)prepareImport('transactions',file);};
     if(!db){status.innerHTML='<p class="ct-error ct-status">Browser storage is unavailable. Production imports cannot be saved.</p>';return;}
     const journal=data.productionBridge;
-    status.innerHTML=journal?.pending?'<div class="ct-status ct-warning">ERP records are saved, but the MPS update is pending. Review and finish it before importing another production report. <button class="add-btn" id="production-review-pending">Review pending MPS update</button></div>':journal?'<p class="ct-muted">Shared import applied to Daily production and MPS. MPS department: '+escape(journal.department||'All departments')+'.</p>':data.transactions.length?'<p class="ct-muted">Existing ERP history: '+fmt(data.transactions.length)+' records; '+fmt(bridge().keys(data.transactions,T.CFC).length)+' CFC Job/day totals. These records will be included in the next shared import. Previously imported MPS completions are retained unless overlapping data is explicitly approved for replacement.</p>':'';
+    status.innerHTML=journal?.pending?'<div class="ct-status ct-warning">ERP records are saved, but the MPS update is pending. Review and finish it before importing another production report. <button class="add-btn" id="production-review-pending">Review pending MPS update</button></div>':journal?'<p class="ct-muted">Shared import applied to Daily production and MPS. MPS department: '+escape(journal.department||'All departments')+'.</p>':data.transactions.length?'<p class="ct-muted">ERP history: '+fmt(data.transactions.length)+' records · '+fmt(bridge().keys(data.transactions,T.CFC).length)+' CFC Job/day totals. Overlapping MPS totals need approval before replacement.</p>':'';
     if(journal?.pending)el('production-review-pending').onclick=()=>{
       if(busy)return;reportMessages=true;pending={kind:'transactions',retry:true,source:journal.source,at:journal.at,department:journal.department,
         result:{records:data.transactions,sourceRows:data.transactions.length,issues:[],warnings:[],duplicateRows:0}};
       preview();message('Review the pending MPS update. ERP records are already saved; no upload is needed.');
     };
-    const info=el('production-import-message');if(info&&(!info.textContent||info.textContent.includes('Loading shared')))info.textContent='Choose one detailed NetSuite report, then review and apply both destinations below.';
+    const info=el('production-import-message');if(info&&(!info.textContent||info.textContent.includes('Loading shared'))){info.textContent='Ready for a NetSuite completion report.';info.className='hub-ready';}
   }
   function destroyCharts(){charts.forEach(c=>c.destroy());charts=[];}
   function select(id,label,values,value,key=v=>v){return `<label>${escape(label)}<select id="${id}" class="si"><option value="">All</option>${values.map(v=>`<option value="${escape(v)}" ${key(v)===key(value)?'selected':''}>${escape(v)}</option>`).join('')}</select></label>`;}
@@ -199,14 +199,41 @@
     chart('ct-cumulative-chart','line',daily.map(r=>r.date),[{label:'Cumulative actual',data:daily.map(r=>r.qty===null?null:cumulative+=r.qty),borderColor:'#015aab',backgroundColor:'#eaf0f6',pointRadius:daily.length>60?0:3,spanGaps:false,fill:true}]);
     chart('ct-group-chart','bar',result.groups.map(r=>r.label),[{label:'Actual quantity',data:result.groups.map(r=>r.qty),backgroundColor:'#08775a'}],{indexAxis:'y'});
   }
+  function hubERPMarkup(){
+    const stockDateValue=el('ct-stock-report-date')?.value||today();
+    // Rebuild only ERP controls, not the mounted MPS/demand/production forms.
+    // There is one shared ERP review node; move it beneath its source on preview.
+    el('ct-import-preview')?.remove?.();
+    ['master','stock'].forEach(kind=>{
+      el('datahub-'+kind+'-review').innerHTML='';
+      el('datahub-'+kind+'-controls').innerHTML=`${kind==='stock'?`<label class="hub-date-label">Reporting date (confirm)<input type="date" id="ct-stock-report-date" class="ni" value="${escape(stockDateValue)}"></label>`:''}<label class="hub-file-label">Select file<input type="file" accept=".xlsx,.xls,.csv" data-import="${kind}" aria-label="Import ${kind==='master'?'Masterdata':'Stock on hand'}"></label><div class="ct-source">${source(data.imports[kind])}</div>`;
+    });
+    el('datahub-monitors-controls').innerHTML='<label class="hub-file-label">Select file<input id="ct-import-monitors" type="file" accept="application/json,.json" aria-label="Import monitor setup"></label><details class="hub-source-tools"><summary>Setup download</summary><button id="ct-hub-download-monitors" class="add-btn">Download current monitor setup</button></details><div id="ct-monitor-import-preview"></div>';
+    el('datahub-backup-controls').innerHTML='<label class="hub-file-label">Select file<input type="file" id="ct-restore" accept="application/json,.json" aria-label="Restore ERP backup"></label><p class="info-text">Restoring replaces local ERP data after confirmation; the planner is not replaced.</p><details class="hub-source-tools"><summary>Backup download</summary><button id="ct-hub-backup" class="add-btn">Download ERP backup</button></details>';
+    el('datahub-erp-imports').innerHTML='<div id="ct-import-preview" class="hub-import-review"></div>';
+    el('ct-import-preview').innerHTML='';
+    el('datahub-quality').innerHTML=`<p class="ct-muted">${Object.keys(data.master.items).length} masterdata items; ${fmt(data.master.duplicateRows||0)} duplicate master rows consolidated. ${data.stock.length} stock snapshots. ${fmt(data.transactions.length)} unique completion records.</p>${data.master.issues.length?`<details class="ct-details"><summary>Conflicting master classifications (${data.master.issues.length})</summary>${data.master.issues.slice(0,50).map(s=>`<p class="ct-muted">${escape(s)}</p>`).join('')}</details>`:''}<p class="ct-muted">Country differences remain as multiple countries on one SKU. Missing source days are not automatically labelled zero-production days.</p>`;
+    if(!bridge()){
+      const input=el('production-report-file');
+      if(input){input.disabled=false;input.onchange=()=>{const file=input.files[0];input.value='';if(file)prepareImport('transactions',file);};}
+    }
+  }
+  function positionHubReview(kind){
+    if(importSurface!=='hub')return;
+    const target=el(kind==='transactions'?'production-import-preview':'datahub-'+kind+'-review'),review=el('ct-import-preview');
+    if(target&&review)target.appendChild(review);
+  }
   function imports(){
     const host=el(importSurface==='hub'?'datahub-erp-imports':'ct-body');
     const kinds=[['master','Masterdata','Item Code2 joins production Item. Identical duplicates do not multiply production. Conflicting classifications remain visible.'],['stock','Stock on hand','Full stock snapshot. Select its reporting date. Reimporting a date replaces that snapshot only.']];
     if(!bridge())kinds.push(['transactions','Production transactions','Work Order Completion only. Quantity is the production measure. Internal ID prevents repeated uploads from counting twice. Omitted IDs are retained; changes to existing IDs require approval.']);
+    if(importSurface==='hub'&&el('datahub-master-controls'))hubERPMarkup();
+    else{
     host.innerHTML=`<div class="ct-status ct-warning">Raw ERP data is stored in this browser using IndexedDB and is not included in planner cloud sync. Aggregated completions from the shared production import are included in the plan. Download an ERP backup before clearing browser data.</div><div class="ct-import-grid">${kinds.map(([kind,title,desc])=>`<div class="card"><h3>${title}</h3><p class="ct-muted">${desc}</p><input type="file" accept=".xlsx,.xls,.csv" data-import="${kind}" aria-label="Import ${title}">${kind==='stock'?`<label class="ct-muted">Stock reporting date (confirm)<input type="date" id="ct-stock-report-date" class="ni" value="${today()}"></label>`:''}<div class="ct-source">${source(data.imports[kind])}</div></div>`).join('')}</div><div id="ct-import-preview" class="card" style="margin-top:18px;"></div><div class="card"><div class="section-label">Data quality</div><p class="ct-muted">${Object.keys(data.master.items).length} masterdata items; ${fmt(data.master.duplicateRows||0)} duplicate master rows consolidated. ${data.stock.length} stock snapshots. ${fmt(data.transactions.length)} unique completion records.</p>${data.master.issues.length?`<details class="ct-details"><summary>Conflicting master classifications (${data.master.issues.length})</summary>${data.master.issues.slice(0,50).map(s=>`<p class="ct-muted">${escape(s)}</p>`).join('')}</details>`:''}<p class="ct-muted">Country differences remain as multiple countries on one SKU. Conflicting HC or missing standard minutes are not used to invent labor or OEE KPIs. Missing source days are not automatically labelled zero-production days.</p><div class="ct-actions" style="margin-top:12px;"><label class="ct-muted">Restore an ERP backup <input type="file" id="ct-restore" accept="application/json,.json"></label></div></div>`;
     host.innerHTML+=`<section id="datahub-settings" class="hub-section" aria-labelledby="hub-settings-title"><div class="hub-section-heading"><h2 id="hub-settings-title">Backups &amp; setup</h2><span class="hub-storage hub-local">Private browser data</span></div><div class="hub-backup-grid"><div class="card"><div class="section-label">Strategic monitor setup</div><p class="ct-muted">Import item lists and monitor groups from a private JSON setup. Existing non-blank safety-stock targets for matching groups are kept. Stock and production records are not replaced.</p><label class="ct-muted">Import monitor setup<input id="ct-import-monitors" type="file" accept="application/json,.json" aria-label="Import monitor setup"></label><button id="ct-hub-download-monitors" class="add-btn">Download current monitor setup</button><div id="ct-monitor-import-preview"></div></div><div class="card"><div class="section-label">ERP backup</div><p class="ct-muted">Includes ERP masterdata, stock snapshots, transactions and monitor settings. It does not include your capacity plan or MPS. Restoring replaces local ERP data only and requires confirmation.</p><button id="ct-hub-backup" class="add-btn">Download ERP backup</button><div id="ct-hub-restore-slot"></div></div></div></section>`;
     el('ct-hub-restore-slot').appendChild(el('ct-restore').parentElement);
-    host.querySelectorAll('[data-import]').forEach(input=>input.onchange=()=>{const file=input.files[0];if(file)prepareImport(input.dataset.import,file);input.value='';});
+    }
+    (importSurface==='hub'?el('panel-datahub'):host).querySelectorAll('[data-import]').forEach(input=>input.onchange=()=>{const file=input.files[0];if(file)prepareImport(input.dataset.import,file);input.value='';});
     el('ct-restore').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const parsed=T.validateBackup(JSON.parse(await file.text()));if(!confirm('Replace local ERP dashboard data with this backup? Download the current backup first if needed.'))return;if(parsed.productionBridge)parsed.productionBridge={...parsed.productionBridge,pending:true};await persist(parsed);data=parsed;setDefaultDates();stockScope=data.watch.length?'watch':'all';filters.category='';filters.search='';materialPage=0;view=data.stock.length?(T.monitorSetup(data.watch,data.monitors).some(p=>p.groups.length)?'materials':'explorer'):'imports';pending=null;monitorPending=null;message('ERP backup restored.'+(parsed.productionBridge?' Review the pending MPS update; the planner was not replaced.':''));refreshImportSurface();}catch(error){message(error.message,true);}};
     el('ct-hub-backup').onclick=backup;
     el('ct-hub-download-monitors').onclick=()=>download('linesight-monitor-setup-'+today()+'.json',JSON.stringify({kind:'linesight-monitor-setup',version:1,monitors:T.monitorSetup(data.watch,data.monitors)},null,2),'application/json');
@@ -227,12 +254,15 @@
     if(busy){message('Finish the current import first.',true);return;}
     reportMessages=kind==='transactions';
     if(kind==='transactions'&&bridge()&&data.productionBridge?.pending){message('Finish the pending MPS update before importing another production report.',true);bindProductionUpload();return;}
-    busy=true;pending=null;el('ct-import-preview').innerHTML='';if(el('production-import-preview'))el('production-import-preview').innerHTML='';
+    busy=true;pending=null;el('ct-import-preview').innerHTML='';
+    if(importSurface==='hub'&&kind==='transactions'&&!bridge())el('datahub-erp-imports').appendChild(el('ct-import-preview'));
+    if(el('production-import-preview'))el('production-import-preview').innerHTML='';
+    if(importSurface==='hub'&&kind!=='transactions'){positionHubReview(kind);el('ct-import-preview').textContent='Reading '+file.name+'…';}
     try{
       const date=kind==='stock'?T.date(el('ct-stock-report-date').value):null;if(kind==='stock'&&!date)throw Error('Select the stock reporting date first.');
       const result=await parseFile(kind,file);
       pending={kind,result,source:file.name,date,at:new Date().toISOString(),department:data.productionBridge?.department??T.CFC};message('Import preview ready. Click Apply import below to save the data. Nothing has been changed yet.');preview();
-    }catch(e){pending=null;message(e.message,true);}finally{busy=false;}
+    }catch(e){pending=null;message(e.message,true);if(importSurface==='hub'&&kind!=='transactions')el('ct-import-preview').innerHTML='<p class="ct-error">'+escape(e.message)+'</p>';}finally{busy=false;}
   }
   function productionPreview(){
     const p=pending,r=p.result,api=bridge(),merge=T.mergeTransactions(data.transactions,r.records),revision=data.revision||0;
@@ -277,6 +307,7 @@
     if(!pending||!el('ct-import-preview'))return;
     if(pending.kind==='transactions'&&bridge()){productionPreview();return;}
     const p=pending,r=p.result,merge=p.kind==='transactions'?T.mergeTransactions(data.transactions,r.records):null;
+    positionHubReview(p.kind);
     const blocked=p.kind!=='master'&&r.issues.length>0;
     const replacing=p.kind==='stock'&&data.stock.some(s=>s.date===p.date);
     const correction=!!merge?.updated||replacing;
