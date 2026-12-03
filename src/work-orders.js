@@ -53,37 +53,68 @@
     if(!rows.length)errors.push('No work orders found.');
     return {rows,errors,warnings};
   }
-  function upsert(batches,report,{asOf,source='',at=new Date().toISOString()}={}){
+  function duplicateGroups(batches,report,resolutions=[]){
+    const jobs=new Map(),seen=new Set(),groups=[];
+    batches.forEach((batch,index)=>{const j=T.job(batch.job);if(!jobs.has(j))jobs.set(j,[]);jobs.get(j).push({index,batch:copy(batch)});});
+    for(const incoming of report.rows||[]){
+      if(seen.has(incoming.job))continue;seen.add(incoming.job);
+      const rows=jobs.get(incoming.job)||[];if(rows.length<2)continue;
+      const signature=JSON.stringify(rows),choice=resolutions.find(r=>r.job===incoming.job);
+      const blocked=rows.some(r=>T.sku(r.batch.sku)!==incoming.sku)?'Existing rows contain different SKUs. Correct the Job / SKU assignments before refreshing this order.':'';
+      const valid=!blocked&&choice?.signature===signature&&Number.isInteger(choice.keep)&&rows.some(r=>r.index===choice.keep);
+      groups.push({job:incoming.job,sku:incoming.sku,incoming:copy(incoming),rows,signature,blocked,keep:valid?choice.keep:null,stale:!!choice&&!valid&&!blocked});
+    }
+    return groups;
+  }
+  function upsert(batches,report,{asOf,source='',at=new Date().toISOString(),resolutions=[]}={}){
     const out=copy(batches),errors=[...(report.errors||[])],warnings=[...(report.warnings||[])],changes=[];
+    const conflicts=duplicateGroups(batches,report,resolutions),byConflict=new Map(conflicts.map(g=>[g.job,g])),removed=new Set(),resolved=[];
     if(!P.validDate(asOf))errors.push('A valid ERP snapshot date is required.');
     if(batches.some(r=>r.erpWorkOrder?.asOf>asOf))errors.push('This snapshot is older than saved ERP work order data.');
     const oldByJob=new Map();out.forEach((r,index)=>{const j=T.job(r.job);if(!oldByJob.has(j))oldByJob.set(j,[]);oldByJob.get(j).push(index);});
     for(const row of report.rows||[]){
-      const hits=oldByJob.get(row.job)||[];
-      if(hits.length>1){errors.push('Job '+row.job+': multiple existing MPS rows; resolve before refreshing.');continue;}
+      let hits=oldByJob.get(row.job)||[];const conflict=byConflict.get(row.job);
+      if(hits.length>1){
+        if(conflict.keep===null){errors.push('Job '+row.job+': '+(conflict.blocked|| (conflict.stale?'the conflicting rows changed; select the retained row again.':'multiple existing MPS rows; choose the retained row below.')));continue;}
+        hits=hits.filter(i=>i===conflict.keep);conflict.rows.forEach(r=>{if(r.index!==conflict.keep)removed.add(r.index);});
+      }
       const old=hits.length?out[hits[0]]:null;
       if(old&&T.sku(old.sku)!==row.sku){errors.push('Job '+row.job+': SKU differs from the existing MPS.');continue;}
       if(old?.erpWorkOrder?.asOf>asOf){errors.push('Job '+row.job+': this snapshot is older than its saved ERP snapshot.');continue;}
       const next={...(old||{}),date:row.date,line:row.line,sku:row.sku,qty:row.qty,job:row.job,unalloc:row.unalloc};
+      // Legacy scalar actuals used actualDate as their only dated fact. Capture
+      // it before recomputing completion against the refreshed planned quantity;
+      // otherwise a partial batch clears that date on the next render.
+      if(old&&old.produced!==undefined&&!old.manualProduction&&!old.productionBaseline&&!Object.keys(old.completionByDate||{}).length){
+        next.productionBaseline={qty:old.produced,date:P.validDate(old.actualDate)?old.actualDate:P.validDate(old.lastProductionDate)?old.lastProductionDate:null};
+      }
       if(!old)next.status=row.status;
       const previous=old?.erpWorkOrder;
       const snapshot={...row.erp,asOf,source,importedAt:at,missingFromLatest:false};
-      const changed=!old||['date','line','qty','unalloc'].some(k=>old[k]!==next[k])||
+      const changed=!!conflict||!old||['date','line','qty','unalloc'].some(k=>old[k]!==next[k])||
         JSON.stringify(previous?.snapshot||null)!==JSON.stringify(row.erp);
       next.erpWorkOrder={...snapshot,snapshot:copy(row.erp),firstSeen:previous?.firstSeen||{date:row.date,line:row.line,qty:row.qty,asOf},
         history:previous?.history||[]};
       if(previous&&changed)next.erpWorkOrder.history=[...next.erpWorkOrder.history,{asOf:previous.asOf,date:old.date,line:old.line,qty:old.qty,snapshot:previous.snapshot}].slice(-10);
-      changes.push({job:row.job,sku:row.sku,kind:!old?'new':changed?'updated':'unchanged',before:old?{date:old.date,line:old.line,qty:old.qty}:null,after:{date:row.date,line:row.line,qty:row.qty},remaining:row.erp.remaining});
+      if(conflict){
+        // Full before-images are retained, never summed. Avoid copying the selected
+        // row's existing archive twice; it remains on the active row itself.
+        const archive={job:row.job,source,asOf,at,keptIndex:conflict.keep,rows:copy(conflict.rows)};
+        delete archive.rows.find(r=>r.index===conflict.keep).batch.erpDuplicateArchive;
+        next.erpDuplicateArchive=[...(old.erpDuplicateArchive||[]),archive];
+        resolved.push({job:row.job,keep:conflict.keep,archived:conflict.rows.length-1});
+      }
+      changes.push({job:row.job,sku:row.sku,kind:!old?'new':changed?'updated':'unchanged',before:old?{date:old.date,line:old.line,qty:old.qty}:null,after:{date:row.date,line:row.line,qty:row.qty},remaining:row.erp.remaining,archived:conflict?conflict.rows.length-1:0});
       if(old)out[hits[0]]=next;else out.push(next);
     }
     const incoming=new Set((report.rows||[]).map(r=>r.job));
-    for(const r of out)if(r.erpWorkOrder&&!incoming.has(T.job(r.job))){
+    for(const [index,r] of out.entries())if(!removed.has(index)&&r.erpWorkOrder&&!incoming.has(T.job(r.job))){
       r.erpWorkOrder.missingFromLatest=true;
       changes.push({job:r.job,sku:r.sku,kind:'not-seen',before:{date:r.date,line:r.line,qty:r.qty},after:null});
     }
-    if(errors.length)return {batches:copy(batches),changes,errors,warnings};
-    out.sort((a,b)=>a.date.localeCompare(b.date)||a.line.localeCompare(b.line));
-    return {batches:out,changes,errors,warnings};
+    if(errors.length)return {batches:copy(batches),changes,errors,warnings,conflicts,resolved:[]};
+    const kept=out.filter((_,index)=>!removed.has(index));kept.sort((a,b)=>a.date.localeCompare(b.date)||a.line.localeCompare(b.line));
+    return {batches:kept,changes,errors,warnings,conflicts,resolved};
   }
   // A finite, day-bucketed queue. Capacities and loads use the same units.
   // Missing workload blocks later jobs on that line rather than freeing capacity.

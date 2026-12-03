@@ -14,7 +14,7 @@
 <script src="./src/operations-overview.js?v=20261130-1"></script>
 <script src="./src/production-import.js?v=20261126-2"></script>
 <script src="./src/demand-import.js?v=20261127-1"></script>
-<script src="./src/work-orders.js?v=20261202-1"></script>
+<script src="./src/work-orders.js?v=20261203-1"></script>
 <link rel="stylesheet" href="./src/control-tower.css?v=20261202-2">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
@@ -181,7 +181,7 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 #report-view .good{color:#047857;}
 #report-view img{max-width:100%;margin-top:6px;}
 </style>
-<link rel="stylesheet" href="./src/planner-theme.css?v=20261202-2">
+<link rel="stylesheet" href="./src/planner-theme.css?v=20261203-1">
 </head>
 <body>
 
@@ -3370,6 +3370,11 @@ window.LineSightWorkOrderBridge={
   groups:PGS,
   preview(report,options,master={}){
     const result=LineSightWorkOrders.upsert(mps,report,options),nextSkus=JSON.parse(JSON.stringify(skus)),unclassified=[];
+    result.conflicts.forEach(group=>{
+      group.rows.forEach(row=>{row.actuals=LineSightProduction.summarize(row.batch,{});});
+      const facts=Object.values(productionLedger).filter(v=>LineSightTower.job(v.job)===group.job);
+      group.sharedActuals={records:facts.length,qty:facts.reduce((sum,v)=>sum+v.qty,0)};
+    });
     const counts=LineSightProduction.matchCounts(result.batches);
     result.batches.forEach(r=>{const job=String(r.job||'').trim();r.productionIssue=job&&counts.get(job)>1?'Duplicate Job no. — actuals are not allocated to multiple batches':'';recomputeBatchCompletion(r);});
     for(const row of report.rows){
@@ -3380,8 +3385,9 @@ window.LineSightWorkOrderBridge={
     }
     return {result,nextSkus,unclassified:[...new Set(unclassified)],baseline:JSON.stringify({mps,skus,productionLedger}),disk:localStorage.getItem('ls_planner')};
   },
-  commit(ticket,approved){
+  commit(ticket,approved,{approveConflicts=false}={}){
     if(ticket.result.errors.length||!approved)throw Error('Review and approve the work order changes first.');
+    if(ticket.result.resolved.length&&!approveConflicts)throw Error('Approve archiving the other conflicting rows separately before applying.');
     if(ticket.baseline!==JSON.stringify({mps,skus,productionLedger})||ticket.disk!==localStorage.getItem('ls_planner'))throw Error('The plan changed after preview. Review the export again.');
     const before=fullState(),saved={...before,mps:ticket.result.batches,skus:ticket.nextSkus,curDate:curDate.toISOString()};
     try{localStorage.setItem('ls_planner',JSON.stringify(saved));}catch(e){throw Error('Local save failed. No work orders were applied. '+e.message);}
@@ -3394,6 +3400,12 @@ window.LineSightWorkOrderBridge={
   setForecast(from,days,scope){if(!LineSightProduction.validDate(from)||!Number.isInteger(Number(days))||Number(days)<1||Number(days)>366||!['erp','all'].includes(scope))throw Error('Choose a valid forecast date, horizon and queue source.');mpsForecastFrom=from;mpsForecastDays=Number(days);mpsForecastScope=scope;renderMPS();},
   month:()=>mk(curDate),
   rows:()=>mps.map((r,index)=>({...r,index})),
+  archives:()=>mps.flatMap(r=>(r.erpDuplicateArchive||[]).map(archive=>({...archive,activeJob:r.job,activeSku:r.sku}))),
+  exportArchive(){
+    const data={format:'linesight-work-order-conflicts',version:1,archives:this.archives()};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');link.href=url;link.download='linesight_work_order_conflict_archive.json';link.click();URL.revokeObjectURL(url);
+  },
   open:index=>{mpsFltLine='';mpsFltPg='';mpsFltDate='';setTab('mps');document.getElementById(mps[index]?.unalloc?'mps-tray':'mps-batch-'+index)?.scrollIntoView({block:'center'});},
   export(rows,filename='linesight_completion_forecast.csv'){downloadCSV(rows,filename);}
 };
@@ -4808,6 +4820,6 @@ initAuth().then(()=>{
 <script src="./src/operations-overview-ui.js?v=20261130-1"></script>
 <script src="./src/control-tower-ui.js?v=20261202-2"></script>
 <script src="./src/demand-import-ui.js?v=20261127-1"></script>
-<script src="./src/work-orders-ui.js?v=20261202-1"></script>
+<script src="./src/work-orders-ui.js?v=20261203-1"></script>
 </body>
 </html>

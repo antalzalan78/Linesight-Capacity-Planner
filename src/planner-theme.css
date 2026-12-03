@@ -163,6 +163,19 @@ input[type=range]::-moz-range-thumb{background:var(--blue);width:16px;height:16p
 @media(max-width:1300px){.hub-flow{display:none;}.hub-row-heading{grid-template-columns:34px minmax(0,1fr) auto;}.hub-format{grid-column:2;grid-row:2;margin-top:-5px;}.hub-help-btn{grid-column:3;grid-row:1/3;}.hub-step{grid-row:1/3;}}
 @media(max-width:900px){.hub-workspace{grid-template-columns:minmax(0,1fr);}.hub-guide-panel{position:static;max-height:none;overflow:visible;}.hub-flow{display:flex;}}
 @media(max-width:560px){.hub-flow{display:none;}.hub-row-heading{gap:7px;}.hub-upload-row{padding:18px 0;}.hub-guide-body{padding-left:0;}.hub-panel-heading h2{font-size:18px;}.hub-help-btn{min-height:36px;}}
+/* Reviewed Work Order identity resolution. Wide records scroll inside the panel. */
+.hub-workspace:has(.wo-conflicts){grid-template-columns:minmax(0,1fr);}.hub-workspace:has(.wo-conflicts) .hub-guide-panel{position:static;max-height:none;overflow:visible;}
+.wo-conflicts{border:1px solid #d99a3f;border-left:4px solid #c08019;border-radius:9px;padding:16px;margin:18px 0;background:#fffcf4;min-width:0;}
+.wo-conflicts h4{margin:0 0 9px;color:var(--navy);font-size:16px;}.wo-conflicts p{font-size:12px;line-height:1.75;}
+.wo-conflict{border-top:1px solid var(--border);padding:13px 0;}.wo-conflict summary{font-size:13px;font-weight:600;cursor:pointer;color:var(--navy);overflow-wrap:anywhere;}
+.wo-conflict fieldset{margin:0;padding:0;border:0;min-width:0;}.wo-conflict-scroll{max-width:100%;max-height:360px;overflow:auto;margin-top:12px;}
+.wo-conflict-scroll table{min-width:790px;width:100%;}.wo-conflict-scroll td,.wo-conflict-scroll th{padding:10px 9px;font-size:12px;white-space:normal;overflow-wrap:anywhere;vertical-align:top;}
+.wo-conflict-scroll thead th{position:sticky;top:0;background:#edf3f9;z-index:1;}.wo-conflict-scroll .wo-kept td{background:#e8f4ee;}
+.wo-keep-label{display:flex;align-items:center;gap:7px;min-height:34px;min-width:100px;cursor:pointer;}.wo-keep-label input{flex:none;}
+.wo-archive-approval{display:block;padding:13px;background:#fff3d8;border-radius:7px;font-size:12px;line-height:1.75;margin-top:13px;}
+.wo-incoming{color:var(--navy);}.wo-archive{border-top:1px solid var(--border);padding-top:15px;margin-top:20px;}.wo-archive>summary{font-size:13px;font-weight:600;cursor:pointer;}
+.wo-conflict-scroll:focus-visible,.wo-conflict summary:focus-visible,.wo-archive summary:focus-visible,.wo-keep-label input:focus-visible,.wo-archive-approval input:focus-visible{outline:3px solid var(--blue);outline-offset:3px;}
+@media(max-width:560px){.wo-conflicts{padding:12px;}.wo-conflict-scroll td,.wo-conflict-scroll th{padding:9px 7px;}}
 .footer{margin-top:28px;padding-top:18px;font-family:var(--font);font-size:12px;line-height:1.6;}
 .footer .nav-btn{font-family:var(--font)!important;font-size:12px!important;}
 #panel-tower{font-size:14px;}
