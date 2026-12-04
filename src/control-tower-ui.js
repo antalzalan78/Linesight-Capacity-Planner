@@ -1,11 +1,12 @@
 (function(){
   'use strict';
-  const T=window.LineSightTower,VERSION='20261202-2';
+  const T=window.LineSightTower,VERSION='20261204-1';
   const el=id=>document.getElementById(id);
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=v=>v===null||v===undefined?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
   const today=()=>new Date().toLocaleDateString('sv-SE');
   const clone=v=>JSON.parse(JSON.stringify(v));
+  const folderResult=(p,status,extra={})=>{try{p?.folder?.notify?.({status,...extra});}catch(e){console.warn('Folder import status could not be updated.',e);}};
   const empty=()=>({version:1,master:{items:{},issues:[]},stock:[],transactions:[],imports:{},watch:clone(T.WATCH)});
   let data=empty(),view='materials',pending=null,db=null,loaded=false,busy=false,charts=[],selection='',prodPage=0;
   let importSurface='tower',hubMounted=false,monitorPending=null;
@@ -250,7 +251,8 @@
     el('ct-monitor-cancel-setup').onclick=()=>{monitorPending=null;el('ct-monitor-import-preview').innerHTML='';el('ct-import-monitors').value='';message('Monitor setup import cancelled. Existing settings were kept.');};
   }
   function parseFile(kind,file){return new Promise((resolve,reject)=>{const worker=new Worker('./src/erp-import-worker.js?v='+VERSION);worker.onmessage=e=>{if(e.data.progress)message(e.data.progress);if(e.data.error){worker.terminate();reject(Error(e.data.error));}if(e.data.result){worker.terminate();resolve(e.data.result);}};worker.onerror=e=>{worker.terminate();reject(Error(e.message||'The Excel import worker failed.'));};worker.postMessage({kind,file});});}
-  async function prepareImport(kind,file){
+  async function prepareImport(kind,file,folder=null){
+    if(!folder&&window.LineSightFolderUI?.isActive?.()){message('Finish or cancel the current folder review first.',true);return;}
     if(busy){message('Finish the current import first.',true);return;}
     reportMessages=kind==='transactions';
     if(kind==='transactions'&&bridge()&&data.productionBridge?.pending){message('Finish the pending MPS update before importing another production report.',true);bindProductionUpload();return;}
@@ -261,8 +263,8 @@
     try{
       const date=kind==='stock'?T.date(el('ct-stock-report-date').value):null;if(kind==='stock'&&!date)throw Error('Select the stock reporting date first.');
       const result=await parseFile(kind,file);
-      pending={kind,result,source:file.name,date,at:new Date().toISOString(),department:data.productionBridge?.department??T.CFC};message('Import preview ready. Click Apply import below to save the data. Nothing has been changed yet.');preview();
-    }catch(e){pending=null;message(e.message,true);if(importSurface==='hub'&&kind!=='transactions')el('ct-import-preview').innerHTML='<p class="ct-error">'+escape(e.message)+'</p>';}finally{busy=false;}
+      pending={kind,result,source:file.name,date,at:new Date().toISOString(),department:data.productionBridge?.department??T.CFC,folder};message('Import preview ready. Click Apply import below to save the data. Nothing has been changed yet.');preview();
+    }catch(e){pending=null;folderResult({folder},'error',{message:e.message});message(e.message,true);if(importSurface==='hub'&&kind!=='transactions')el('ct-import-preview').innerHTML='<p class="ct-error">'+escape(e.message)+'</p>';}finally{busy=false;}
   }
   function productionPreview(){
     const p=pending,r=p.result,api=bridge(),merge=T.mergeTransactions(data.transactions,r.records),revision=data.revision||0;
@@ -282,7 +284,7 @@
       <div class="ct-actions"><button id="ct-apply" class="add-btn" ${blocked||correction?'disabled':''}>${p.retry?'Finish MPS update':'Apply to Daily production + MPS'}</button><button id="ct-cancel" class="add-btn">Cancel</button></div>`;
     el('production-scope').onchange=e=>{p.department=e.target.value;productionPreview();};
     if(correction){el('ct-confirm-change').checked=false;el('ct-confirm-change').onchange=e=>el('ct-apply').disabled=blocked||!e.target.checked;}
-    el('ct-cancel').onclick=()=>{pending=null;target.innerHTML='';message(p.retry?'Review cancelled. The saved ERP import still has a pending MPS update.':'Import cancelled. Existing data was kept.');};
+    el('ct-cancel').onclick=()=>{pending=null;target.innerHTML='';folderResult(p,'cancelled');message(p.retry?'Review cancelled. The saved ERP import still has a pending MPS update.':'Import cancelled. Existing data was kept.');};
     el('ct-apply').onclick=async()=>{
       if(pending!==p||busy||blocked||correction&&!el('ct-confirm-change').checked)return;
       if((data.revision||0)!==revision){productionPreview();message('ERP data changed since preview. Review the updated preview.',true);return;}
@@ -297,9 +299,13 @@
         const done={...data,productionBridge:{...data.productionBridge,pending:false,priorKeys:[]}};
         await persist(done);data=done;pending=null;target.innerHTML='';view='production';setDefaultDates();refreshImportSurface();
         message('Production import saved to Daily production and MPS. Repeated uploads do not add the same completions twice.');
+        folderResult(p,'applied');
       }catch(error){
         if(erpSaved){pending=null;target.innerHTML='';setDefaultDates();refreshImportSurface();message((plannerSaved?'ERP and MPS are saved, but the completion marker is pending. Review the pending update to finish. ':'ERP records are saved; the MPS update is pending. Review and retry without uploading again. ')+error.message,true);}
         else{message('Import was not saved: '+error.message,true);el('ct-apply').disabled=false;}
+        // A durable journal retry owns a new preview. Release the folder queue
+        // without a success receipt so manual recovery cannot leave it stuck.
+        folderResult(p,erpSaved?'error':'attention',{message:erpSaved?'ERP saved / MPS update or marker pending. Finish the pending update in source 03, then scan again.':error.message});
       }finally{busy=false;bindProductionUpload();}
     };
   }
@@ -313,7 +319,7 @@
     const correction=!!merge?.updated||replacing;
     el('ct-import-preview').innerHTML=`<h3 style="font-size:15px;margin-bottom:10px;">${escape(p.source)}</h3><p class="ct-muted">${fmt(r.sourceRows)} source rows. ${p.kind==='master'?Object.keys(r.items).length+' distinct items; '+r.duplicateRows+' duplicate rows consolidated.':p.kind==='stock'?r.rows.length+' stock rows; '+r.ignoredRows+' summary / blank rows excluded.':r.records.length+' completion records; '+merge.added+' new, '+merge.updated+' changed, '+merge.unchanged+' unchanged. '+r.duplicateRows+' identical repeated IDs in the file.'}</p>${p.kind==='stock'?`<p class="ct-muted">Reporting date: ${escape(p.date)}. ${replacing?'Replaces the saved snapshot for this date.':'Adds a separate stock snapshot.'}</p>`:''}${r.warnings?.length?`<div class="ct-status ct-warning">${r.warnings.map(escape).join('<br>')}</div>`:''}${r.issues.length?`<div class="ct-status ${blocked?'ct-error':'ct-warning'}">${r.issues.slice(0,12).map(escape).join('<br>')}${r.issues.length>12?'<br>… '+r.issues.length+' issues in total':''}</div>`:''}${correction?'<label class="ct-muted"><input type="checkbox" id="ct-confirm-change"> Approve corrections / replacement of the existing dated snapshot</label>':''}<div class="ct-actions"><button id="ct-apply" class="add-btn" ${blocked||correction?'disabled':''}>Apply import</button><button id="ct-cancel" class="add-btn">Cancel</button></div>`;
     if(correction)el('ct-confirm-change').onchange=e=>el('ct-apply').disabled=blocked||!e.target.checked;
-    el('ct-cancel').onclick=()=>{pending=null;el('ct-import-preview').innerHTML='';message('Import cancelled.');};
+    el('ct-cancel').onclick=()=>{pending=null;el('ct-import-preview').innerHTML='';folderResult(p,'cancelled');message('Import cancelled.');};
     el('ct-apply').onclick=async()=>{
       if(pending!==p||blocked||busy||(correction&&!el('ct-confirm-change').checked))return;busy=true;el('ct-apply').disabled=true;
       try{
@@ -327,7 +333,8 @@
         else if(p.kind==='transactions'){view='production';message('Production import saved. Repeated Internal IDs are not added twice.');}
         else message('Masterdata import saved. Open Strategic materials or Daily production to view the data.');
         refreshImportSurface();
-      }catch(e){message('Import was not saved: '+e.message,true);if(el('ct-apply'))el('ct-apply').disabled=false;}finally{busy=false;}
+        folderResult(p,'applied',{reportDate:p.date||''});
+      }catch(e){folderResult(p,'attention',{message:e.message});message('Import was not saved: '+e.message,true);if(el('ct-apply'))el('ct-apply').disabled=false;}finally{busy=false;}
     };
   }
   function setDefaultDates(){const dates=data.transactions.filter(r=>r.department===T.CFC).map(r=>r.date).sort();const latest=dates.at(-1)||data.transactions.map(r=>r.date).sort().at(-1);if(latest){filters.to=latest;filters.from=latest.slice(0,8)+'01';}stockDate=data.stock.at(-1)?.date||'';}
@@ -343,6 +350,21 @@
   }
   function backup(){download('linesight-erp-backup-'+today()+'.json',JSON.stringify(data),'application/json');}
   window.LineSightTowerUI={render,exportView,renderImports:renderHubImports,
+    importPending:()=>busy||!!pending||!!monitorPending||!!data.productionBridge?.pending,
+    async folderState(kind,date=''){
+      if(!loaded||!db)throw Error('ERP storage is not ready.');
+      const current=await read()||empty();if((current.revision||0)!==(data.revision||0))throw Error('ERP data changed in another tab. Reload before refreshing imports.');
+      if(kind==='master')return JSON.stringify({master:current.master,source:current.imports.master});
+      if(kind==='stock')return JSON.stringify(current.stock.find(s=>s.date===date)||null);
+      if(kind==='production')return JSON.stringify({transactions:current.transactions,journal:current.productionBridge});
+      throw Error('Unsupported folder source.');
+    },
+    prepareFolder(kind,file,folder){
+      if(!loaded||!db||busy||pending||monitorPending||data.productionBridge?.pending)throw Error('Finish the existing ERP preview or pending MPS update first.');
+      if(!['master','stock','transactions'].includes(kind))throw Error('Unsupported folder source.');
+      if(kind==='stock'){if(!T.date(folder.reportDate))throw Error('Confirm the stock reporting date.');el('ct-stock-report-date').value=folder.reportDate;}
+      return prepareImport(kind,file,folder);
+    },
     async getDemandReference({fresh=false}={}){
       if(!loaded)return {status:'loading'};
       if(!db)return {status:'unavailable'};

@@ -7,7 +7,8 @@
   const signature=ref=>JSON.stringify({master:ref.master,source:ref.source,status:ref.status});
   let serial=0,pending=null,busy=false,statusFilter='',search='',page=0,lastForecast=null,visible=[];
   function message(value,error=false){el('work-order-message').textContent=value;el('work-order-message').className='ct-status'+(error?' ct-error':'');}
-  function cancel(show=true){serial++;pending=null;el('mps-preview').innerHTML='';if(show)message('Work order import cancelled. No plan data changed.');}
+  const folderResult=(p,status,extra={})=>{try{p?.folder?.notify?.({status,...extra});}catch(e){console.warn('Folder import status could not be updated.',e);}};
+  function cancel(show=true){serial++;const old=pending;pending=null;el('mps-preview').innerHTML='';folderResult(old,'cancelled');if(show)message('Work order import cancelled. No plan data changed.');}
   function localActuals(row){
     const r=row.batch,a=row.actuals;
     return `${a?.known?fmt(a.produced)+' units':'Not recorded'}${r.manualProduction?'<br><strong>Manual: '+fmt(r.manualProduction.qty)+' · '+esc(r.manualProduction.date||'undated')+'</strong>':''}${r.actualDate?'<br>Saved actual date: '+esc(r.actualDate):''}`;
@@ -76,17 +77,17 @@
         try{
           const current=await reference(true);if(pending!==p||p.ticket!==ticket)return;
           if(signature(current)!==signature(ref)){await review(p,true);message('Masterdata changed. Review the refreshed preview and approve again.',true);return;}
-          B.commit(ticket,true,{approveConflicts:result.resolved.length>0&&el('wo-conflicts-approve').checked});pending=null;el('mps-preview').innerHTML='';message('ERP work orders saved.'+(result.resolved.length?' Conflicting rows were archived; one Undo restores the original plan.':'')+' Open MPS for the remaining-work completion forecast.');
+          B.commit(ticket,true,{approveConflicts:result.resolved.length>0&&el('wo-conflicts-approve').checked});pending=null;el('mps-preview').innerHTML='';message('ERP work orders saved.'+(result.resolved.length?' Conflicting rows were archived; one Undo restores the original plan.':'')+' Open MPS for the remaining-work completion forecast.');folderResult(p,'applied');
         }catch(e){message('Work orders were not applied: '+e.message,true);if(pending===p)updateApproval();}
         finally{busy=false;el('mps-file').disabled=false;}
       };
       message('Review the snapshot date, changes and unallocated orders before Apply.');
     }catch(e){if(pending===p)message('Could not prepare work orders: '+e.message,true);}
   }
-  async function preview(matrix,source){
+  async function preview(matrix,source,folder=null){
     if(busy)return;cancel(false);
-    try{const p={report:W.parse(matrix),source,asOf:today()};pending=p;await review(p);}
-    catch(e){message('Could not read work orders: '+e.message,true);}
+    try{const p={report:W.parse(matrix),source,asOf:today(),folder};pending=p;await review(p);}
+    catch(e){folderResult({folder},'error',{message:e.message});message('Could not read work orders: '+e.message,true);}
   }
   const labels={estimated:'Estimated',unallocated:'Unallocated',review:'Review required',horizon:'Beyond horizon / no capacity','no-open-work':'No open work',excluded:'Outside ERP queue',unavailable:'Unavailable'};
   function forecastRows(model){
@@ -114,6 +115,6 @@
     el('wo-forecast-prev').onclick=()=>{page=Math.max(0,page-1);renderForecast(model);};el('wo-forecast-next').onclick=()=>{page=Math.min(pages-1,page+1);renderForecast(model);};
     el('mps-forecast-view').querySelectorAll('[data-forecast-open]').forEach(button=>button.onclick=()=>B.open(Number(button.dataset.forecastOpen)));
   }
-  window.LineSightWorkOrderUI={preview,cancel,renderForecast,csvRows};
+  window.LineSightWorkOrderUI={preview,cancel,renderForecast,csvRows,importPending:()=>busy||!!pending};
   renderForecast();
 })();

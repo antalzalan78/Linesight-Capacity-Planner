@@ -4,13 +4,14 @@
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt=v=>Number(v).toLocaleString('en-GB');
   let pending=null,serial=0,worker=null,busy=false;
+  const folderResult=(p,status,extra={})=>{try{p?.folder?.notify?.({status,...extra});}catch(e){console.warn('Folder import status could not be updated.',e);}};
   function message(text,error=false){el('demand-import-message').textContent=text;el('demand-import-message').className='ct-status'+(error?' ct-error':'');}
   const reference=async fresh=>window.LineSightTowerUI?.getDemandReference?window.LineSightTowerUI.getDemandReference({fresh}):{status:'unavailable'};
   const signature=ref=>JSON.stringify({master:ref.master,source:ref.source});
   function status(){
     const info=B.info();el('demand-source-status').textContent=info?'Last demand snapshot: '+info.source+' / '+info.sheet+' · '+info.months.join(', ')+' · '+fmt(info.included)+' imported, '+fmt(info.excluded)+' excluded units. Imported values can be edited on Product Groups.':'No SKU demand snapshot imported yet. Existing manually entered demand is unchanged until Apply.';
   }
-  function cancel(){serial++;worker?.terminate();worker=null;pending=null;el('imp-preview').innerHTML='';busy=false;el('imp-file').disabled=false;message('Demand import cancelled. No plan data changed.');}
+  function cancel(){serial++;worker?.terminate();worker=null;const old=pending;pending=null;folderResult(old,'cancelled');el('imp-preview').innerHTML='';busy=false;el('imp-file').disabled=false;message('Demand import cancelled. No plan data changed.');}
   async function preview(p,ref){
     const sequence=++serial;
     p.ticket=null;
@@ -51,24 +52,25 @@
         try{
           const current=await reference(true);if(pending!==p||p.ticket!==ticket)return;
           if(current.status!=='ready'||signature(current)!==refSignature){await preview(p,current);message('Masterdata changed after preview. Review the refreshed classifications and approve again.',true);return;}
-          B.commit(ticket,a);pending=null;el('imp-preview').innerHTML='';status();message('Demand snapshot saved: '+report.months.length+' months, '+fmt(result.included)+' imported units, '+fmt(result.excluded)+' explicitly excluded units.');
+          B.commit(ticket,a);pending=null;el('imp-preview').innerHTML='';status();message('Demand snapshot saved: '+report.months.length+' months, '+fmt(result.included)+' imported units, '+fmt(result.excluded)+' explicitly excluded units.');folderResult(p,'applied');
         }catch(e){message('Demand was not saved: '+e.message,true);if(pending===p)el('demand-apply').disabled=false;}
         finally{busy=false;el('imp-file').disabled=false;}
       };
     }catch(e){if(pending===p)message('Could not prepare demand: '+e.message,true);}
   }
-  function upload(file){
+  function upload(file,folder=null){
+    if(!folder&&window.LineSightFolderUI?.isActive?.()){message('Finish or cancel the current folder review first.',true);return;}
     if(!file||busy)return;serial++;worker?.terminate();pending=null;el('imp-preview').innerHTML='';message('Reading '+file.name+'…');
     const token=serial;const current=new Worker('./src/demand-import-worker.js?v=20261127-1');worker=current;
     current.onmessage=e=>{
       current.terminate();if(token!==serial)return;worker=null;
-      if(e.data.error){message(e.data.error,true);return;}
-      pending={book:e.data.result,sheet:0,source:file.name,mapping:{...B.info()?.mapping},useSource:true};
+      if(e.data.error){folderResult({folder},'error',{message:e.data.error});message(e.data.error,true);return;}
+      pending={book:e.data.result,sheet:0,source:file.name,mapping:{...B.info()?.mapping},useSource:true,folder};
       preview(pending);message('Review the selected worksheet, Masterdata mapping and monthly totals.');
     };
-    current.onerror=()=>{current.terminate();if(token===serial){worker=null;message('Demand reader could not start. Refresh the app and try again.',true);}};
+    current.onerror=()=>{current.terminate();if(token===serial){worker=null;folderResult({folder},'error',{message:'Demand reader could not start.'});message('Demand reader could not start. Refresh the app and try again.',true);}};
     current.postMessage({file});
   }
   function refresh(){const input=el('imp-file');input.onchange=()=>{const file=input.files[0];input.value='';upload(file);};status();}
-  window.LineSightDemandUI={refresh};refresh();
+  window.LineSightDemandUI={refresh,upload,importPending:()=>busy||!!pending||!!worker};refresh();
 })();

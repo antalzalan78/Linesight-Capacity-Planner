@@ -9,13 +9,13 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./src/calculations.js?v=cb6c69b40ffe"></script>
 <script src="./src/production.js?v=5bc41f75a050"></script>
-<script src="./src/control-tower.js?v=20261202-2"></script>
+<script src="./src/control-tower.js?v=20261204-1"></script>
 <script src="./src/production-reconciliation.js?v=20261130-1"></script>
 <script src="./src/operations-overview.js?v=20261130-1"></script>
 <script src="./src/production-import.js?v=20261126-2"></script>
 <script src="./src/demand-import.js?v=20261127-1"></script>
-<script src="./src/work-orders.js?v=20261203-1"></script>
-<link rel="stylesheet" href="./src/control-tower.css?v=20261202-2">
+<script src="./src/work-orders.js?v=20261204-1"></script>
+<link rel="stylesheet" href="./src/control-tower.css?v=20261204-1">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500&display=swap');
 :root{
@@ -181,7 +181,7 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 #report-view .good{color:#047857;}
 #report-view img{max-width:100%;margin-top:6px;}
 </style>
-<link rel="stylesheet" href="./src/planner-theme.css?v=20261203-1">
+<link rel="stylesheet" href="./src/planner-theme.css?v=20261204-1">
 </head>
 <body>
 
@@ -233,6 +233,7 @@ button:disabled{opacity:.6;cursor:not-allowed;}
 <!-- ══ WEEKLY ══ -->
 <div class="view-panel active" id="panel-overview"><div class="card info-text">Loading operations overview…</div></div>
 <div class="view-panel" id="panel-datahub">
+  <section class="card folder-import-panel" id="folder-import-panel" aria-label="Refresh reports from folder"><p class="info-text">Loading folder refresh tools…</p></section>
   <div class="hub-workspace">
     <section class="card hub-upload-panel" aria-labelledby="hub-uploads-title">
       <div class="hub-panel-heading"><div><h2 id="hub-uploads-title">Uploads</h2><p>Choose a file, review the preview or confirmation, then save.</p></div><span class="hub-flow" aria-label="Import workflow">Select <span aria-hidden="true">→</span> Review <span aria-hidden="true">→</span> Apply</span></div>
@@ -2033,6 +2034,7 @@ function renderDataHub(){
   renderProductionIssues();
   window.LineSightTowerUI?.renderImports?.();
   window.LineSightDemandUI?.refresh?.();
+  window.LineSightFolderUI?.refresh?.();
 }
 // Read-only adapter: existing calendar, MPS load and labour formulas remain the
 // source of truth. Dashboard filters are not included in plan/cloud snapshots.
@@ -3297,12 +3299,14 @@ function exportProductionBackup(){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='linesight_production_backup.json';a.click();URL.revokeObjectURL(a.href);
 }
 
-let mpsRaw=null, mpsPending=null,mpsReadSerial=0;
-function mpsFile(file){
+let mpsRaw=null, mpsPending=null,mpsReadSerial=0,mpsReading=false;
+function mpsFile(file,folder=null){
   if(!file) return;
+  if(!folder&&window.LineSightFolderUI?.isActive?.()){document.getElementById('work-order-message').textContent='Finish or cancel the current folder review first.';return;}
   const token=++mpsReadSerial;
-  if(file.size>100*1024*1024){document.getElementById('work-order-message').textContent='The file exceeds the 100 MB import limit.';return;}
+  if(file.size>100*1024*1024){document.getElementById('work-order-message').textContent='The file exceeds the 100 MB import limit.';folder?.notify?.({status:'error',message:'File exceeds 100 MB.'});return;}
   window.LineSightWorkOrderUI?.cancel(false);
+  mpsReading=true;
   const reader=new FileReader();
   reader.onload=e=>{
     if(token!==mpsReadSerial)return;
@@ -3312,18 +3316,20 @@ function mpsFile(file){
       const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array',cellDates:true,raw:true});
       const ws=wb.Sheets[wb.SheetNames[0]];
       mpsRaw=XLSX.utils.sheet_to_json(ws,{header:1,defval:''}).filter(r=>r.some(c=>String(c).trim()!==''));
-      if(mpsRaw.length<2){ document.getElementById('mps-map').innerHTML='<div style="font-size:11px;color:var(--red);">The sheet looks empty.</div>'; return; }
+      if(mpsRaw.length<2)throw Error('The sheet looks empty.');
       if(mpsRaw.slice(0,25).some(r=>r.some(v=>String(v).trim().toLowerCase()==='work order'))){
         document.getElementById('mps-map').innerHTML='';mpsCtx=null;
         if(!window.LineSightWorkOrderUI)throw Error('Work order tools are not loaded. Refresh the page.');
-        window.LineSightWorkOrderUI.preview(mpsRaw,file.name);return;
+        window.LineSightWorkOrderUI.preview(mpsRaw,file.name,folder);return;
       }
+      if(folder)throw Error('Folder work-order import requires the ERP Work Order Monitor schema. Use the manual import for a legacy MPS.');
       mpsShowMapping();
     }catch(err){
+      folder?.notify?.({status:'error',message:err.message});
       document.getElementById('mps-map').innerHTML=`<div style="font-size:11px;color:var(--red);">Could not read the file — ${esc(err.message)}</div>`;
-    }
+    }finally{mpsReading=false;}
   };
-  reader.onerror=()=>{if(token===mpsReadSerial)document.getElementById('work-order-message').textContent='The file could not be read. No work orders changed.';};
+  reader.onerror=()=>{if(token===mpsReadSerial){mpsReading=false;folder?.notify?.({status:'error',message:'The work order file could not be read.'});document.getElementById('work-order-message').textContent='The file could not be read. No work orders changed.';}};
   reader.readAsArrayBuffer(file);
 }
 
@@ -3408,6 +3414,18 @@ window.LineSightWorkOrderBridge={
   },
   open:index=>{mpsFltLine='';mpsFltPg='';mpsFltDate='';setTab('mps');document.getElementById(mps[index]?.unalloc?'mps-tray':'mps-batch-'+index)?.scrollIntoView({block:'center'});},
   export(rows,filename='linesight_completion_forecast.csv'){downloadCSV(rows,filename);}
+};
+// Folder history contains hashes only; these read-only signatures invalidate a
+// receipt after Undo, manual source changes or a different cloud plan is loaded.
+window.LineSightFolderBridge={
+  pending:()=>mpsReading||!!mpsCtx||!!window.LineSightWorkOrderUI?.importPending?.()||!!window.LineSightDemandUI?.importPending?.()||!!window.LineSightTowerUI?.importPending?.(),
+  openWorkOrders:mpsFile,
+  planState(kind){
+    if(kind==='workorders')return JSON.stringify({rows:mps.map(r=>({job:r.job,sku:r.sku,date:r.date,line:r.line,qty:r.qty,unalloc:r.unalloc,erp:r.erpWorkOrder,archive:r.erpDuplicateArchive})),groups:skus.map(s=>({code:s.code,pg:s.pg,stdMin:s.stdMin}))});
+    if(kind==='production')return JSON.stringify({productionLedger,corrections:mps.map(r=>({job:r.job,sku:r.sku,manual:r.manualProduction,baseline:r.productionBaseline,detail:r.completionByDate}))});
+    if(kind==='demand')return JSON.stringify({pgDemand,demModeOvr,demandImportInfo});
+    throw Error('Unsupported planning source.');
+  }
 };
 function mpsShowMapping(){
   const head=mpsRaw[0].map((h,i)=>String(h).trim()||('Column '+(i+1)));
@@ -4818,8 +4836,10 @@ initAuth().then(()=>{
 });
 </script>
 <script src="./src/operations-overview-ui.js?v=20261130-1"></script>
-<script src="./src/control-tower-ui.js?v=20261202-2"></script>
-<script src="./src/demand-import-ui.js?v=20261127-1"></script>
-<script src="./src/work-orders-ui.js?v=20261203-1"></script>
+<script src="./src/control-tower-ui.js?v=20261204-1"></script>
+<script src="./src/demand-import-ui.js?v=20261204-1"></script>
+<script src="./src/work-orders-ui.js?v=20261204-1"></script>
+<script src="./src/folder-import.js?v=20261204-1"></script>
+<script src="./src/folder-import-ui.js?v=20261204-1"></script>
 </body>
 </html>
