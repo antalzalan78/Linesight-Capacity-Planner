@@ -3043,6 +3043,10 @@ function renderScenarios(){
 // ════════════════════════════════
 const mkOfDate=ds=>{const [y,mo]=ds.split('-').map(Number); return `${y}-${mo-1}`;};
 const skuOf=c=>skus.find(s=>s.code===c);
+function mpsDescriptionTip(r){
+  const name=String(skuOf(r.sku)?.name||'').trim();
+  return name?'\nItem description: '+esc(name):'';
+}
 // A batch counts as completed when its status says so, or it has produced its planned quantity
 const batchDone=r=>!r.productionIssue&&(r.produced!==undefined
   ?r.qty>0&&r.produced>=r.qty
@@ -3897,7 +3901,7 @@ function renderMPS(){
       if(a.load>0){
         const list=(cellB[l.name]||{})[d]||[];
         txt=list.map(({gi,r})=>{const done=batchDone(r);const co=coBatches.has(r);return `<div class="mps-chip${done?' mps-done':''}${co?' mps-co':''}" draggable="true" data-gi="${gi}" title="${esc(r.sku)}: ${hu(r.qty)}${r.seq>0?` (seq ${r.seq})`:''}${r.job?`
-Job no: ${esc(r.job)}`:''}${co?`
+Job no: ${esc(r.job)}`:''}${mpsDescriptionTip(r)}${co?`
 ⇄ changeover (SKU change from the previous batch)`:''}${r.produced>0?`
 Produced: ${hu(r.produced)}`:''}${r.status?`
 Status: ${esc(r.status)}`:''}${r.actualDate?`
@@ -3946,7 +3950,7 @@ ${esc(monthRows.filter(r=>r.line===l.name&&+r.date.split('-')[2]===d).map(r=>r.s
   tray.innerHTML=parkRows.length?parkRows.map(r=>{
     const gi=mps.indexOf(r), s=skuOf(r.sku), c=s&&s.pg?pg(s.pg).color:'var(--text2)';
     return `<div class="mps-tray-chip" id="mps-parked-${gi}" draggable="true" data-gi="${gi}" title="${esc(r.sku)}: ${hu(r.qty)}${r.job?`
-Job no: ${esc(r.job)}`:''}"><span class="pg-dot" style="background:${c};width:7px;height:7px;margin:0;"></span>${esc(r.sku)} · ${hu(r.qty)}<button class="tc-x" title="Delete batch" onclick="delBatch(${gi})">✕</button></div>`;
+Job no: ${esc(r.job)}`:''}${mpsDescriptionTip(r)}"><span class="pg-dot" style="background:${c};width:7px;height:7px;margin:0;"></span>${esc(r.sku)} · ${hu(r.qty)}<button class="tc-x" title="Delete batch" onclick="delBatch(${gi})">✕</button></div>`;
   }).join(''):'<span style="font-size:11px;color:var(--text2);">No un-allocated batches — drag a batch chip from the grid to park it here.</span>';
 
   // ── Batch table (with line/date filters) ──
