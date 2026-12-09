@@ -4,7 +4,7 @@ const vm=require('node:vm');
 const T=require('../../src/control-tower.js');
 
 // Exercise the actual UI handlers without reading or writing browser/user storage.
-async function towerUI(initial,{failWrite=false,openDataHub,productionBridge}={}){
+async function towerUI(initial,{failWrite=false,openDataHub,productionBridge,workOrderBridge}={}){
   let saved=initial?structuredClone(initial):undefined;
   let writes=0;
   const elements=new Map(),downloads=[],plots=[];
@@ -26,6 +26,7 @@ async function towerUI(initial,{failWrite=false,openDataHub,productionBridge}={}
   const window={LineSightTower:T,LineSightOverview:require('../../src/operations-overview.js'),Chart:true};
   if(openDataHub)window.openDataHub=openDataHub;
   if(productionBridge)window.LineSightProductionBridge=productionBridge;
+  if(workOrderBridge)window.LineSightWorkOrderBridge=workOrderBridge;
   const context=vm.createContext({console,Date,Math,Map,Set,JSON,Blob,queueMicrotask,
     document:{createElement:()=>element(Symbol()),querySelector:element,getElementById:element},window,
     indexedDB:{open(){const req={result:db};queueMicrotask(()=>req.onsuccess?.());return req;}},

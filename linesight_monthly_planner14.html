@@ -3044,8 +3044,10 @@ function renderScenarios(){
 const mkOfDate=ds=>{const [y,mo]=ds.split('-').map(Number); return `${y}-${mo-1}`;};
 const skuOf=c=>skus.find(s=>s.code===c);
 function mpsDescriptionTip(r){
-  const name=String(skuOf(r.sku)?.name||'').trim();
-  return name?'\nItem description: '+esc(name):'';
+  const saved=String(skuOf(r.sku)?.name||'').trim();
+  const name=saved&&!/^(Unclassified|Conflicting masterdata)$/i.test(saved)
+    ?saved:window.LineSightTowerUI?.getItemDescription?.(r.sku)||'';
+  return '\nItem description: '+(name?esc(name):'Not available');
 }
 // A batch counts as completed when its status says so, or it has produced its planned quantity
 const batchDone=r=>!r.productionIssue&&(r.produced!==undefined
@@ -3389,6 +3391,7 @@ window.LineSightWorkOrderBridge={
     result.batches.forEach(r=>{const job=String(r.job||'').trim();r.productionIssue=job&&counts.get(job)>1?'Duplicate Job no. — actuals are not allocated to multiple batches':'';recomputeBatchCompletion(r);});
     for(const row of report.rows){
       let s=nextSkus.find(s=>s.code===row.sku);if(!s){s={code:row.sku,pg:null,name:row.name};nextSkus.push(s);}
+      if(!String(s.name||'').trim()&&row.name)s.name=row.name;
       const ref=master[row.sku],key=ref&&!ref.conflicts?.length?LineSightDemandImport.defaultGroup(ref.group):null;
       if(key){s.pg=key;if(ref.name&&ref.name!=='Unclassified')s.name=ref.name;if(ref.stdMin>0)s.stdMin=ref.stdMin;}
       else unclassified.push(row.sku);
@@ -3407,6 +3410,7 @@ window.LineSightWorkOrderBridge={
     return ticket.result.changes;
   },
   forecast:mpsForecastData,
+  refreshDescriptions(){if(activeTab==='mps')renderMPS();},
   setForecast(from,days,scope){if(!LineSightProduction.validDate(from)||!Number.isInteger(Number(days))||Number(days)<1||Number(days)>366||!['erp','all'].includes(scope))throw Error('Choose a valid forecast date, horizon and queue source.');mpsForecastFrom=from;mpsForecastDays=Number(days);mpsForecastScope=scope;renderMPS();},
   month:()=>mk(curDate),
   rows:()=>mps.map((r,index)=>({...r,index})),
@@ -4840,7 +4844,7 @@ initAuth().then(()=>{
 });
 </script>
 <script src="./src/operations-overview-ui.js?v=20261130-1"></script>
-<script src="./src/control-tower-ui.js?v=20261204-1"></script>
+<script src="./src/control-tower-ui.js?v=20261209-1"></script>
 <script src="./src/demand-import-ui.js?v=20261204-1"></script>
 <script src="./src/work-orders-ui.js?v=20261204-1"></script>
 <script src="./src/folder-import.js?v=20261204-1"></script>

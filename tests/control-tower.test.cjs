@@ -59,10 +59,11 @@ test('an empty strategic scope stays explicitly empty instead of silently displa
   assert.deepEqual(T.materialCatalog([],[],{},'all'),[]);
 });
 
-test('Control Tower asset versions are aligned across the page, UI and Excel worker',()=>{
+test('Control Tower parser versions match the Excel worker and the UI has its own cache version',()=>{
   const root=path.join(__dirname,'..'),ui=fs.readFileSync(path.join(root,'src','control-tower-ui.js'),'utf8');
   const version=ui.match(/VERSION='([^']+)'/)[1],html=fs.readFileSync(path.join(root,'linesight_monthly_planner14.html'),'utf8');
-  for(const asset of ['control-tower.js','control-tower-ui.js','control-tower.css'])assert.ok(html.includes('./src/'+asset+'?v='+version));
+  for(const asset of ['control-tower.js','control-tower.css'])assert.ok(html.includes('./src/'+asset+'?v='+version));
+  assert.match(html,/src="\.\/src\/control-tower-ui\.js\?v=\d{8}-\d+"/);
   assert.ok(fs.readFileSync(path.join(root,'src','erp-import-worker.js'),'utf8').includes('control-tower.js?v='+version));
 });
 

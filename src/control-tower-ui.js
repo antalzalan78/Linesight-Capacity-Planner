@@ -6,6 +6,7 @@
   const fmt=v=>v===null||v===undefined?'—':Number(v).toLocaleString('en-GB',{maximumFractionDigits:2});
   const today=()=>new Date().toLocaleDateString('sv-SE');
   const clone=v=>JSON.parse(JSON.stringify(v));
+  function refreshDescriptions(){try{window.LineSightWorkOrderBridge?.refreshDescriptions?.();}catch(e){console.warn('Item descriptions could not be refreshed.',e);}}
   const folderResult=(p,status,extra={})=>{try{p?.folder?.notify?.({status,...extra});}catch(e){console.warn('Folder import status could not be updated.',e);}};
   const empty=()=>({version:1,master:{items:{},issues:[]},stock:[],transactions:[],imports:{},watch:clone(T.WATCH)});
   let data=empty(),view='materials',pending=null,db=null,loaded=false,busy=false,charts=[],selection='',prodPage=0;
@@ -29,7 +30,7 @@
   });}
   function message(text,error=false){el('ct-message').textContent=text;el('ct-message').className='ct-status'+(error?' ct-error':'');const hub=el('datahub-erp-message');if(importSurface==='hub'&&hub){hub.textContent=text;hub.className='ct-status'+(error?' ct-error':'');}const report=el('production-import-message');if(reportMessages&&report){report.textContent=text;report.className='ct-status'+(error?' ct-error':'');}}
   function openImports(section='erp'){if(typeof window.openDataHub==='function')window.openDataHub(section);else{view='imports';importSurface='tower';render();}}
-  function refreshImportSurface(){if(importSurface==='hub')imports();else render();}
+  function refreshImportSurface(){if(importSurface==='hub')imports();else render();refreshDescriptions();}
   function renderHubImports(){
     const host=el('datahub-erp-imports');if(!host)return;
     importSurface='hub';
@@ -351,6 +352,11 @@
   function backup(){download('linesight-erp-backup-'+today()+'.json',JSON.stringify(data),'application/json');}
   window.LineSightTowerUI={render,exportView,renderImports:renderHubImports,
     importPending:()=>busy||!!pending||!!monitorPending||!!data.productionBridge?.pending,
+    getItemDescription(code){
+      if(!loaded||!db)return '';
+      const item=data.master.items[T.sku(code)],name=String(item?.name||'').trim();
+      return name&&!item.conflicts?.includes('Description')&&!/^(Unclassified|Conflicting masterdata)$/i.test(name)?name:'';
+    },
     async folderState(kind,date=''){
       if(!loaded||!db)throw Error('ERP storage is not ready.');
       const current=await read()||empty();if((current.revision||0)!==(data.revision||0))throw Error('ERP data changed in another tab. Reload before refreshing imports.');
@@ -376,5 +382,5 @@
       if(options.stockDate)stockDate=options.stockDate;
       if(next==='production'&&(Object.hasOwn(options,'from')||options.job||options.sku)){filters={...filters,from:options.from||'',to:options.to||'',department:options.department??T.CFC,line:'',group:'',family:'',generic:'',sku:options.sku?T.sku(options.sku):'',job:T.job(options.job)};prodPage=0;}
       switchTab('tower');}};
-  database().then(async connection=>{db=connection;data=await read()||empty();stockScope=data.watch.length?'watch':'all';loaded=true;setDefaultDates();if(location.hash==='#datahub')switchTab('datahub');else if(el('panel-datahub')?.classList?.contains?.('active'))renderHubImports();else if(location.hash==='#tower')switchTab('tower');else render();window.LineSightOverviewUI?.refresh();}).catch(e=>{loaded=true;db=null;message('Local ERP storage is unavailable: '+e.message,true);el('ct-body').innerHTML='<div class="card ct-empty">Enable browser storage before importing ERP data.</div>';if(importSurface==='hub')renderHubImports();window.LineSightOverviewUI?.refresh();});
+  database().then(async connection=>{db=connection;data=await read()||empty();stockScope=data.watch.length?'watch':'all';loaded=true;setDefaultDates();if(location.hash==='#datahub')switchTab('datahub');else if(el('panel-datahub')?.classList?.contains?.('active'))renderHubImports();else if(location.hash==='#tower')switchTab('tower');else render();refreshDescriptions();window.LineSightOverviewUI?.refresh();}).catch(e=>{loaded=true;db=null;message('Local ERP storage is unavailable: '+e.message,true);el('ct-body').innerHTML='<div class="card ct-empty">Enable browser storage before importing ERP data.</div>';if(importSurface==='hub')renderHubImports();refreshDescriptions();window.LineSightOverviewUI?.refresh();});
 })();
